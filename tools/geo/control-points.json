@@ -1,0 +1,16 @@
+{
+  "_note": "Ground control points: the same physical corner read on the PDF (in PDF points) and on the satellite mosaic tools/geo/sat-z18.jpg (in pixels). All are corners of the layout's compound wall, which is visible in the imagery. Add or correct points here and re-run python tools/build_geo.py.",
+  "pin": {"source": "Google Maps link supplied by the client (maps.app.goo.gl/Akc7Yj2HC9wAFxFa9)", "lat": 8.7114772, "lng": 77.656405},
+  "imagery": {
+    "source": "Esri World Imagery (Maxar/Earthstar), zoom 18 tiles, downloaded 2026-12-15",
+    "zoom": 18, "tileX0": 187613, "tileY0": 124697, "tiles": 13, "centre": [1707, 1770]
+  },
+  "points": [
+    {"name": "NW corner (9 m road / wall)", "pdf": [230, 353], "image": [1399, 1361]},
+    {"name": "SW corner by Park-2", "pdf": [171, 1328], "image": [1365, 1920]},
+    {"name": "Park-2 south-east corner", "pdf": [518, 1520], "image": [1566, 2030]},
+    {"name": "Park-2 / plot 323 corner", "pdf": [567, 1440], "image": [1589, 1990]},
+    {"name": "South edge / lobe corner", "pdf": [1159.1, 1642.5], "image": [1930, 2104]},
+    {"name": "Lobe step corner", "pdf": [1183.6, 1937.1], "image": [1942, 2278]}
+  ]
+}

@@ -1,0 +1,69 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex, nofollow">
+  <title>Satellite overlay calibration · The Bull Assets (admin)</title>
+  <link rel="icon" href="favicon.ico" sizes="any">
+  <link rel="stylesheet" href="assets/css/styles.css">
+  <style>
+    body { margin: 0; background: #f6f2ea; }
+    .cal { display: grid; grid-template-columns: 1fr 380px; height: 100vh; }
+    .cal-map { position: relative; }
+    .cal-map .sat-map { position: absolute; inset: 0; }
+    .cal-side { overflow: auto; padding: 1.2rem 1.2rem 2rem; background: #fff; border-left: 1px solid var(--line); font-size: .9rem; }
+    .cal-side h1 { font-size: 1.3rem; margin: 0 0 .4rem; }
+    .cal-side h2 { font-size: 1rem; margin: 1.2rem 0 .4rem; }
+    .cal-side p, .cal-side li { color: var(--muted); line-height: 1.5; }
+    .cal-stats { display: grid; grid-template-columns: 1fr 1fr; gap: .4rem; margin: .8rem 0; }
+    .cal-stats div { background: var(--green-100); border-radius: 10px; padding: .5rem .7rem; }
+    .cal-stats b { display: block; font-size: 1.05rem; color: var(--green-900); }
+    .cal-stats .is-bad { background: #fbeed8; }
+    table { width: 100%; border-collapse: collapse; font-size: .82rem; }
+    th, td { text-align: left; padding: .35rem .3rem; border-bottom: 1px solid var(--line); }
+    td.num { text-align: right; font-variant-numeric: tabular-nums; }
+    td.bad { color: #b45309; font-weight: 700; }
+    .cal-btns { display: flex; flex-wrap: wrap; gap: .5rem; margin: .8rem 0; }
+    .cal-btns .btn { padding: .55rem .9rem; font-size: .85rem; }
+    .btn.is-armed { background: #b45309; color: #fff; }
+    textarea { width: 100%; min-height: 150px; font: 12px/1.4 ui-monospace, Consolas, monospace; border: 1px solid var(--line); border-radius: 8px; padding: .6rem; }
+    .x { border: 0; background: none; color: #b45309; cursor: pointer; font-size: 1rem; }
+    .cal-tools { position: absolute; left: .75rem; top: .75rem; z-index: 500; display: flex; gap: .5rem; }
+    @media (max-width: 900px) { .cal { grid-template-columns: 1fr; grid-template-rows: 60vh auto; height: auto; } .cal-map { height: 60vh; } }
+  </style>
+</head>
+<body>
+  <div class="cal">
+    <div class="cal-map">
+      <div class="sat-map" id="sat-map"></div>
+      <div class="cal-tools">
+        <label class="sat-opacity"><span>Plan</span><input type="range" id="op" min="0" max="100" value="55"><output id="opv">55%</output></label>
+      </div>
+    </div>
+    <aside class="cal-side">
+      <h1>Satellite overlay calibration</h1>
+      <p>Admin tool. The master plan is placed on the map by a similarity transform (scale, rotation and shift only, never a stretch), fitted to the control points below. Each numbered marker sits where its plan corner is on the ground.</p>
+      <div class="cal-stats" id="stats"></div>
+      <h2>How to adjust</h2>
+      <ol>
+        <li>Zoom in on a marker. If the ground feature (wall corner, road edge) is not under it, drag the marker onto it. The plan moves as you drag.</li>
+        <li>To add a point: press <b>Add point</b>, then click a sharp corner <i>on the plan</i>. A marker appears there: drag it to the same corner <i>on the ground</i>.</li>
+        <li>Spread points around the whole layout. Keep every residual under about 3 m; a large one usually means a misplaced marker.</li>
+        <li>Press <b>Copy settings</b> and paste the result into <code>assets/js/config.js</code> as <code>geoCalibration</code>.</li>
+      </ol>
+      <div class="cal-btns">
+        <button class="btn btn-primary" id="add">Add point</button>
+        <button class="btn btn-outline" id="reset">Start again from the published fit</button>
+      </div>
+      <table><thead><tr><th>#</th><th>Point</th><th class="num">Residual</th><th></th></tr></thead><tbody id="rows"></tbody></table>
+      <h2>Settings for config.js</h2>
+      <textarea id="out" readonly></textarea>
+      <div class="cal-btns"><button class="btn btn-gold" id="copy">Copy settings</button></div>
+      <p id="engine"></p>
+    </aside>
+  </div>
+  <script src="assets/js/config.js"></script>
+  <script type="module" src="assets/js/calibrate.js"></script>
+</body>
+</html>

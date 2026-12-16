@@ -1,0 +1,5 @@
+User-agent: *
+Allow: /
+Disallow: /calibrate.html
+
+Sitemap: https://www.thebullassets.com/sitemap.xml
