@@ -1,0 +1,70 @@
+<!DOCTYPE html>
+<html lang="en-IN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex, nofollow">
+  <title>Sign in | The Bull Assets admin</title>
+  <link rel="icon" href="/favicon.ico" sizes="any">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,500;9..144,600&family=Manrope:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/admin/admin.css">
+  <script type="module" src="/admin/js/login.js"></script>
+</head>
+<body>
+  <main class="auth">
+    <section class="auth-art" aria-hidden="true">
+      <img src="/assets/img/logo-light.png" alt="">
+      <div>
+        <h1>Manage <em>Nellai Emirates</em> from one place.</h1>
+        <p>Plot availability, prices, the site map, enquiries and the website content. Changes show on the public website straight away.</p>
+      </div>
+      <p class="small">The Bull Assets · Admin panel</p>
+    </section>
+
+    <section class="auth-panel">
+      <!-- Step 1: sign in -->
+      <form class="auth-card" id="login-form" novalidate>
+        <h2>Sign in</h2>
+        <p>For authorised administrators only.</p>
+        <div class="form-error" id="login-error" role="alert" hidden></div>
+        <label class="field">
+          <span>E-mail</span>
+          <input name="email" type="email" autocomplete="username" required maxlength="120" autofocus>
+        </label>
+        <label class="field">
+          <span>Password</span>
+          <span class="pw-wrap">
+            <input name="password" type="password" autocomplete="current-password" required maxlength="200">
+            <button type="button" data-toggle-pw aria-label="Show password">Show</button>
+          </span>
+        </label>
+        <button class="btn btn-primary btn-block" type="submit">Sign in</button>
+        <p class="auth-foot">Forgot your password? Ask the owner of the admin panel to reset it from <b>Admin users</b>.</p>
+      </form>
+
+      <!-- Step 2: first sign-in, choose a new password -->
+      <form class="auth-card" id="change-form" novalidate hidden>
+        <h2>Choose a new password</h2>
+        <p>You signed in with a temporary password. Choose your own to continue.</p>
+        <div class="form-error" id="change-error" role="alert" hidden></div>
+        <label class="field">
+          <span>New password</span>
+          <span class="pw-wrap">
+            <input name="password" type="password" autocomplete="new-password" required minlength="10" maxlength="200">
+            <button type="button" data-toggle-pw aria-label="Show password">Show</button>
+          </span>
+          <span class="pw-meter" aria-hidden="true"><i></i></span>
+          <small class="hint">At least 10 characters, with letters and a number.</small>
+        </label>
+        <label class="field">
+          <span>Repeat new password</span>
+          <input name="password2" type="password" autocomplete="new-password" required maxlength="200">
+        </label>
+        <button class="btn btn-primary btn-block" type="submit">Save and continue</button>
+      </form>
+    </section>
+  </main>
+</body>
+</html>

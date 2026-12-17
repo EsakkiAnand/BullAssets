@@ -119,7 +119,7 @@ function loadLeaflet(base) {
 export const STATUS_STYLE = {
   available: { stroke: "#ffffff", strokeOpacity: 0.55, weight: 1, fill: "#1f9d55", fillOpacity: 0 },
   booked: { stroke: "#b7791f", strokeOpacity: 1, weight: 2, fill: "#f0a020", fillOpacity: 0.55 },
-  sold: { stroke: "#2d2d2d", strokeOpacity: 1, weight: 1.5, fill: "#3a3a3a", fillOpacity: 0.7 },
+  sold: { stroke: "#9b1c1c", strokeOpacity: 1, weight: 1.5, fill: "#d64541", fillOpacity: 0.62 },
   owners: { stroke: "#8a8a12", strokeOpacity: 1, weight: 1.5, fill: "#dfdf55", fillOpacity: 0.15 }
 };
 const OUT_STYLE = { fill: "#0b1a14", fillOpacity: 0.55 };
@@ -215,7 +215,7 @@ function initLeaflet(L, opts, T) {
   // Plot polygons.
   const layers = new Map();
   const group = L.featureGroup().addTo(map);
-  opts.plots.plots.forEach((p) => {
+  function addPlot(p) {
     const ring = plotRings(p, T).map((c) => [c[1], c[0]]);
     const poly = L.polygon(ring, { weight: 1, color: "#fff", opacity: 0.5, fillOpacity: 0, fill: true, bubblingMouseEvents: false, className: "sat-plot" });
     poly.on("click", (e) => { opts.onPickPlot(p.no, { lat: e.latlng.lat, lng: e.latlng.lng }); });
@@ -224,7 +224,8 @@ function initLeaflet(L, opts, T) {
     poly.on("mouseout", () => hover(null));
     poly.addTo(group);
     layers.set(p.no, poly);
-  });
+  }
+  opts.plots.plots.forEach(addPlot);
   // Owners' use areas: part of the layout, not for sale, no plot number.
   (opts.plots.reserved || []).forEach((r) => {
     const st = STATUS_STYLE.owners;
@@ -264,9 +265,28 @@ function initLeaflet(L, opts, T) {
   };
   home();
 
+  // Text badges ("SOLD") at plot centres, shown once zoomed in far enough to read them.
+  const badgeGroup = L.layerGroup().addTo(map);
+  const badgeZoom = () => el.classList.toggle("badges-off", map.getZoom() < (opts.badgeMinZoom || 18));
+  map.on("zoomend", badgeZoom);
+  badgeZoom();
+
   const engineApi = {
     engine: "leaflet",
     map,
+    addPlot,
+    removePlot(no) { const l = layers.get(no); if (l) { group.removeLayer(l); layers.delete(no); } },
+    setRing(no, p) { const l = layers.get(no); if (l) l.setLatLngs(plotRings(p, T).map((c) => [c[1], c[0]])); },
+    setBadges(list) {
+      badgeGroup.clearLayers();
+      list.forEach((b) => {
+        const ll = T.toLngLat(b.at[0], b.at[1]);
+        L.marker([ll[1], ll[0]], {
+          interactive: false, keyboard: false,
+          icon: L.divIcon({ className: "sat-badge " + (b.cls || ""), html: "<span>" + b.text + "</span>", iconSize: null })
+        }).addTo(badgeGroup);
+      });
+    },
     setStyle(no, s) {
       const l = layers.get(no);
       if (l) l.setStyle({ color: s.stroke, opacity: s.strokeOpacity, weight: s.weight, fillColor: s.fill, fillOpacity: s.fillOpacity });
@@ -359,14 +379,16 @@ function initGoogle(gm, opts, T) {
   plan.setMap(map);
 
   const layers = new Map();
-  opts.plots.plots.forEach((p) => {
+  let plotsShown = true;
+  function addPlot(p) {
     const path = plotRings(p, T).map((c) => ({ lat: c[1], lng: c[0] }));
-    const poly = new gm.Polygon({ paths: path, map, strokeColor: "#fff", strokeOpacity: 0.5, strokeWeight: 1, fillColor: "#000", fillOpacity: 0, clickable: true, zIndex: 1 });
+    const poly = new gm.Polygon({ paths: path, map, visible: plotsShown, strokeColor: "#fff", strokeOpacity: 0.5, strokeWeight: 1, fillColor: "#000", fillOpacity: 0, clickable: true, zIndex: 1 });
     poly.addListener("click", (e) => opts.onPickPlot(p.no, { lat: e.latLng.lat(), lng: e.latLng.lng() }));
     poly.addListener("mousemove", (e) => hover(p, e.domEvent));
     poly.addListener("mouseout", () => hover(null));
     layers.set(p.no, poly);
-  });
+  }
+  opts.plots.plots.forEach(addPlot);
   (opts.plots.reserved || []).forEach((r) => {
     const st = STATUS_STYLE.owners;
     const poly = new gm.Polygon({ paths: plotRings(r, T).map((c) => ({ lat: c[1], lng: c[0] })), map, strokeColor: st.stroke, strokeOpacity: 1, strokeWeight: st.weight, fillColor: st.fill, fillOpacity: 0.2, clickable: true, zIndex: 1 });
@@ -396,9 +418,37 @@ function initGoogle(gm, opts, T) {
   };
   home();
 
+  class BadgeOverlay extends gm.OverlayView {
+    constructor() { super(); this.items = []; this.box = document.createElement("div"); this.box.className = "sat-badges"; }
+    onAdd() { this.getPanes().overlayLayer.appendChild(this.box); }
+    onRemove() { this.box.remove(); }
+    set(list) {
+      this.items = list;
+      this.box.innerHTML = list.map((b) => '<div class="sat-badge ' + (b.cls || "") + '"><span>' + b.text + "</span></div>").join("");
+      this.draw();
+    }
+    draw() {
+      const proj = this.getProjection();
+      if (!proj) return;
+      this.box.classList.toggle("badges-off", map.getZoom() < (opts.badgeMinZoom || 18));
+      Array.from(this.box.children).forEach((d, i) => {
+        const ll = T.toLngLat(this.items[i].at[0], this.items[i].at[1]);
+        const p = proj.fromLatLngToDivPixel(new gm.LatLng(ll[1], ll[0]));
+        d.style.left = p.x + "px";
+        d.style.top = p.y + "px";
+      });
+    }
+  }
+  const badges = new BadgeOverlay();
+  badges.setMap(map);
+
   const engineApi = {
     engine: "google",
     map,
+    addPlot,
+    removePlot(no) { const l = layers.get(no); if (l) { l.setMap(null); layers.delete(no); } },
+    setRing(no, p) { const l = layers.get(no); if (l) l.setPath(plotRings(p, T).map((c) => ({ lat: c[1], lng: c[0] }))); },
+    setBadges(list) { badges.set(list); },
     setStyle(no, s) {
       const l = layers.get(no);
       if (l) l.setOptions({ strokeColor: s.stroke, strokeOpacity: s.strokeOpacity, strokeWeight: s.weight, fillColor: s.fill, fillOpacity: s.fillOpacity, zIndex: s.z || 1 });
@@ -410,7 +460,7 @@ function initGoogle(gm, opts, T) {
     },
     setPlanVisible(on) { plan.img.style.display = on ? "" : "none"; },
     setPlanOpacity(v) { plan.img.style.opacity = v; },
-    setPlotsVisible(on) { layers.forEach((l) => l.setVisible(on)); },
+    setPlotsVisible(on) { plotsShown = on; layers.forEach((l) => l.setVisible(on)); },
     setOutline(on) { outline.setMap(on ? map : null); },
     bringToFront() {},
     fitPlot(p, minZoom) {
@@ -470,13 +520,20 @@ function wrap(E, opts) {
   function paint(state) {
     lastPaint = state;
     opts.plots.plots.forEach((p) => {
-      const s = STATUS_STYLE[state.status(p.no)] || STATUS_STYLE.available;
+      const styles = opts.statusStyle || STATUS_STYLE;
+      const s = styles[state.status(p.no)] || styles.available;
       let st = Object.assign({}, s);
       if (state.out(p.no)) st = Object.assign(st, OUT_STYLE, { strokeOpacity: 0.25 });
       if (state.selected === p.no) st = Object.assign(st, SEL_STYLE, { z: 5 });
       E.setStyle(p.no, st);
     });
     if (state.selected != null) E.bringToFront(state.selected);
+    if (state.badge) {
+      E.setBadges(opts.plots.plots.map((p) => {
+        const b = state.badge(p.no);
+        return b ? { at: p.c, text: b.text, cls: b.cls } : null;
+      }).filter(Boolean));
+    }
     selectedNo = state.selected;
   }
 
@@ -499,6 +556,18 @@ function wrap(E, opts) {
     resize: E.resize,
     addMarker: E.addMarker,
     onClick: E.onClick,
-    refreshTransform(T2) { E.refreshTransform(T2); if (lastPaint) paint(lastPaint); }
+    refreshTransform(T2) { E.refreshTransform(T2); if (lastPaint) paint(lastPaint); },
+    /** Replace the plot list (plots added, removed, renumbered or re-outlined) and repaint. */
+    setPlots(data) {
+      const next = new Map(data.plots.map((p) => [p.no, p]));
+      opts.plots.plots.forEach((p) => { if (!next.has(p.no)) E.removePlot(p.no); });
+      const had = new Set(opts.plots.plots.map((p) => p.no));
+      data.plots.forEach((p) => { if (had.has(p.no)) E.setRing(p.no, p); else E.addPlot(p); });
+      opts.plots = Object.assign({}, opts.plots, { plots: data.plots });
+      if (lastPaint) paint(lastPaint);
+    },
+    /** Redraw one plot's outline while it is being edited (poly in plan coordinates). */
+    previewRing(no, poly) { E.setRing(no, { poly }); },
+    transform: null
   };
 }

@@ -25,13 +25,13 @@ It uses plain HTML, CSS and JavaScript, with no build step and no server code, s
   **Satellite + plan** and **Plan only**, set the plan's opacity, zoom, pan and go full screen. Every plot is a
   clickable shape on the map: clicking one shows its number, category, area, dimensions, price and availability with
   **Enquire now** and **WhatsApp** buttons. The three Owners' use areas are shown and marked "not for sale".
-  Category comes from the plan's colours; availability is drawn on top (outline for available, amber for booked,
-  dark for sold), so the two never mix. Link straight to it with `/?view=map`.
+  Category comes from the plan's colours; availability is drawn on top (outline for available, orange for reserved,
+  red with a SOLD badge for sold), so the two never mix. Link straight to it with `/?view=map`.
 - **Find your plot** (the plot finder): every individual plot on the master plan is clickable, on the satellite view, the 2D plan and in 3D.
   Clicking a plot opens its details (plot number, type, price, approximate size and area, road facing, corner plot,
   block, status) with **Book a site visit for this plot** (a short form, already filled in with the plot) and
   **Ask on WhatsApp** (a message naming the plot, with a link back to it). Sold plots suggest similar available ones.
-  Visitors can filter by status (all, available, booked, sold), plot type and size, search by plot number, and browse plots
+  Visitors can filter by status (all, available, reserved, sold), plot type and size, search by plot number, and browse plots
   block by block. Each plot has its own link: `/?plot=240`.
 - **EMI estimator**: plot price, down payment, interest rate and tenure.
 - **Location**: site address, block and ward, survey numbers, an embedded Google Map and a directions link.
@@ -39,22 +39,19 @@ It uses plain HTML, CSS and JavaScript, with no build step and no server code, s
 - **Privacy policy**, a 404 page, SEO metadata, structured data (RealEstateAgent, offers, FAQ), a sitemap,
   robots.txt, a social share image, a favicon and app icons.
 
-## Before you go live: fill these in
+## Admin panel: where the business details live
 
-Open `assets/js/config.js`. Every business detail the site shows comes from that one file.
+Plots, statuses, prices, enquiries and the website's text and photos are managed in the **admin panel** at
+`/admin`, which is served by the small Node.js server in `../server` (see `server/README.md`). Nothing about
+availability or pricing is written into the pages: they load it from the server's API and update live.
+
+`assets/js/config.js` now holds only technical settings:
 
 | Setting | What to put |
 |---|---|
-| `phone`, `phoneDisplay` | Sales phone number. Set to `+91 63855 43849`. |
-| `whatsapp` | WhatsApp number, digits only, e.g. `919876543210`. |
-| `email` | Sales e-mail address. |
-| `officeAddress` | Sales office address. |
-| `mapCoordinates` | Set to the client's Google Maps pin (8.7114772, 77.656405). Used by the Location map and directions. |
-| `googleMapsApiKey` | **Needed for Google satellite imagery.** A Google Maps JavaScript API key restricted to your domain. Without it the satellite view uses Esri World Imagery instead (fine for previewing; use Google for the live site). |
-| `formEndpoint` | Optional. See "Enquiry form" below. |
-| `soldPlots`, `bookedPlots` | Plot numbers that are sold or booked, e.g. `[12, 13, 240]`. Everything else shows as available. **Fill these in before launch.** |
-| `statusSheetCsv` | Recommended: a published Google Sheet (CSV) with columns `plot` and `status` (`available`, `booked`, `sold` or `owners`). This is the plot status database: the sales team edits the sheet and every open page picks up the change within `statusRefreshSeconds` (60 s), on the satellite map, 2D plan, 3D view and plot lists. It overrides the two lists above. |
-| `plots` | Prices and descriptions. Change them here and every card, chip, dropdown and tooltip updates. |
+| `googleMapsApiKey` | **Needed for Google satellite imagery.** A Google Maps JavaScript API key restricted to your domain. Without it the satellite view uses Esri World Imagery instead. |
+| `geoCalibration` | How the plan sits on the ground (see "Satellite view" below). |
+| `statusRefreshSeconds` | Fallback polling interval if the live connection drops (default 30 s). |
 
 **Domain.** The pages use `https://www.thebullassets.com` (an assumption) for the canonical URL, social image, sitemap and robots.txt.
 If your domain is different, find and replace it in `index.html`, `privacy.html`, `sitemap.xml` and `robots.txt`.
@@ -65,28 +62,27 @@ buyers look for those first. A natural place for them is the "Clear survey detai
 
 ## Enquiry form
 
-- With `formEndpoint` empty (the default), pressing submit opens WhatsApp with the buyer's details already typed in, addressed to your WhatsApp number. This needs no server.
-- To receive enquiries by e-mail instead, create a free form at [Formspree](https://formspree.io) or [Web3Forms](https://web3forms.com)
-  and put its URL in `formEndpoint` (for Web3Forms, also set `formAccessKey`). The form sends JSON.
-  If sending fails, the buyer sees links to WhatsApp and your phone number instead.
-- The form checks names, Indian mobile numbers and e-mail addresses, requires consent, and has a hidden field that catches spam bots.
+The enquiry and site-visit forms post to the server (`/api/public/enquiries`). Enquiries appear in the admin panel
+under **Enquiries**, where staff set their status (New, Contacted, Negotiating, Closed), add notes and delete spam.
+The server refuses enquiries for sold plots, rate-limits each visitor, and has a hidden field that catches spam bots.
+If sending fails, the buyer sees links to WhatsApp and your phone number instead.
 
-## Running it locally
+## Running it
+
+The site now needs its server (for the plot data, enquiries and the admin panel):
 
 ```bash
-cd site
-python -m http.server 8000
-# open http://localhost:8000
+cd server
+npm start
+# open http://localhost:8080 and http://localhost:8080/admin
 ```
-
-Serve the folder; don't open `index.html` straight from disk, because the plan overlay is loaded with `fetch`.
 
 ## Deploying
 
-Upload the contents of the `site` folder to any static host:
-
-- **Netlify / Cloudflare Pages / Vercel**: drag and drop the folder, or connect a repository with no build command and `site` as the output folder. `_headers` sets security and caching headers on Netlify and Cloudflare.
-- **cPanel / Apache hosting**: upload to `public_html`. `.htaccess` sets the 404 page, caching and compression.
+Static hosts (Netlify, GitHub Pages, Cloudflare Pages) can no longer run the site on their own, because plots,
+prices and enquiries come from the server. Deploy the whole repository to a host that runs Node.js 22.13 or newer
+with a persistent disk (a VPS, Render, Railway, Fly.io, or cPanel with Node.js), and put HTTPS in front of it.
+See `server/README.md`.
 
 After launch, submit `sitemap.xml` in Google Search Console and create a Google Business Profile for the sales office.
 
@@ -99,7 +95,7 @@ site/
 ├── favicon.ico, site.webmanifest, robots.txt, sitemap.xml, _headers, .htaccess
 └── assets/
     ├── css/styles.css
-    ├── js/config.js            Business details, prices (edit this)
+    ├── js/config.js            Technical settings (business data is in the admin panel)
     ├── js/main.js              Site behaviour
     ├── js/satmap.js            Satellite view (Google Maps, or Leaflet + Esri without a key)
     ├── js/calibrate.js         Admin calibration page logic (calibrate.html)

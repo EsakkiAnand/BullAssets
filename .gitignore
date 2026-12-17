@@ -3,3 +3,11 @@ __pycache__/
 tools/out/*.png
 .DS_Store
 Thumbs.db
+
+# Admin backend: database, uploads and first-login password stay on the server
+server/data/
+server/node_modules/
+*.db
+*.db-shm
+*.db-wal
+.env

@@ -1,0 +1,15 @@
+{
+  "name": "bullassets-server",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Website server, admin panel API and database for Nellai Emirates (The Bull Assets).",
+  "type": "module",
+  "main": "server.js",
+  "engines": {
+    "node": ">=22.13"
+  },
+  "scripts": {
+    "start": "node --no-warnings=ExperimentalWarning server.js",
+    "admin:reset-password": "node --no-warnings=ExperimentalWarning scripts/reset-password.js"
+  }
+}

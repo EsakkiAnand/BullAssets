@@ -391,20 +391,30 @@ export async function init(opts) {
   const asShape = (p) => ({ o: p.poly, h: [] });
   const goldSide = new THREE.MeshStandardMaterial({ color: "#c9a35a", roughness: 0.5, emissive: "#6b4f12", emissiveIntensity: 0.35 });
   const brightTop = new THREE.MeshStandardMaterial({ map: texture, roughness: 0.7 });
-  const soldMat = new THREE.MeshStandardMaterial({ color: "#2f2f2f", roughness: 1, transparent: true, opacity: 0.55, depthWrite: false });
-  let hlMesh = null, hlSold = null, soldMesh = null, selMesh = null, pin = null;
+  const soldMat = new THREE.MeshStandardMaterial({ color: "#c9302c", roughness: 1, transparent: true, opacity: 0.7, depthWrite: false });
+  const reservedMat = new THREE.MeshStandardMaterial({ color: "#e8871e", roughness: 1, transparent: true, opacity: 0.6, depthWrite: false });
+  let hlMesh = null, hlSold = null, soldMesh = null, resMesh = null, selMesh = null, pin = null;
   let soldSet = new Set(), hlList = null;
   const LIFT = 5;
   function drop(m) { if (m) { world.remove(m); m.geometry.dispose(); } return null; }
 
-  function markSold(list) {
-    soldSet = new Set(list.map((p) => p.no));
+  // Sold plots are tinted red, reserved plots orange.
+  function markSold(list, reserved) {
+    reserved = reserved || [];
+    soldSet = new Set(list.concat(reserved).map((p) => p.no));
     soldMesh = drop(soldMesh);
+    resMesh = drop(resMesh);
     if (list.length) {
       soldMesh = new THREE.Mesh(extrude(list.map(asShape), 0.3, false), soldMat);
       soldMesh.position.y = HEIGHT.road + HEIGHT.plot + 0.05;
       soldMesh.renderOrder = 2;
       world.add(soldMesh);
+    }
+    if (reserved.length) {
+      resMesh = new THREE.Mesh(extrude(reserved.map(asShape), 0.3, false), reservedMat);
+      resMesh.position.y = HEIGHT.road + HEIGHT.plot + 0.05;
+      resMesh.renderOrder = 2;
+      world.add(resMesh);
     }
     if (hlList) highlight(hlList);
   }

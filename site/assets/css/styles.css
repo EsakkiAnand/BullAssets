@@ -429,7 +429,7 @@ input[type="range"]::-moz-range-thumb { width: 18px; height: 18px; border-radius
 .dot { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: .4rem; vertical-align: middle; }
 .dot-available { background: #2e9e5b; }
 .dot-booked { background: #d08a1e; }
-.dot-sold { background: #6b6b6b; }
+.dot-sold { background: #c9302c; }
 
 .finder-bar { display: flex; flex-wrap: wrap; align-items: center; gap: .6rem .8rem; margin-bottom: 1rem; }
 .seg { display: inline-flex; border: 1.5px solid var(--line); border-radius: 999px; background: var(--white); padding: 3px; }
@@ -487,7 +487,7 @@ input[type="range"]::-moz-range-thumb { width: 18px; height: 18px; border-radius
 .status-pill { display: inline-block; padding: .3rem .8rem; border-radius: 999px; font-size: .8rem; font-weight: 700; letter-spacing: .02em; }
 .status-pill.is-available { background: #e3f4ea; color: #1d7a45; }
 .status-pill.is-booked { background: #fbeed8; color: #94600f; }
-.status-pill.is-sold { background: #ececec; color: #555; }
+.status-pill.is-sold { background: #fde4e3; color: #a3201d; }
 .status-pill.is-owners { background: #f3f2cf; color: #6d6b12; }
 .plot-panel .status-pill { display: block; width: fit-content; margin: 0 auto 1rem; }
 .plot-facts { margin: 0 0 1.2rem; display: grid; gap: 1px; background: var(--line); border: 1px solid var(--line); border-radius: var(--radius); overflow: hidden; }
@@ -533,7 +533,7 @@ input[type="range"]::-moz-range-thumb { width: 18px; height: 18px; border-radius
 .plot-chip.is-booked::after { background: #d08a1e; }
 .plot-chip.is-sold { background: #f1f1f1; }
 .plot-chip.is-sold b { text-decoration: line-through; color: #777; }
-.plot-chip.is-sold::after { background: #8a8a8a; }
+.plot-chip.is-sold::after { background: #c9302c; }
 .plot-chip.is-owners::after { background: #b9b94a; }
 .plot-chip.is-out { opacity: .35; }
 .plot-chip.is-selected { border-color: var(--green-800); box-shadow: 0 0 0 3px rgba(181, 152, 94, .6); }
@@ -574,7 +574,7 @@ input[type="range"]::-moz-range-thumb { width: 18px; height: 18px; border-radius
 .sw { width: 16px; height: 12px; border-radius: 3px; flex: none; }
 .sw-available { background: transparent; border: 2px solid #1f9d55; }
 .sw-booked { background: rgba(240, 160, 32, .7); border: 2px solid #b7791f; }
-.sw-sold { background: rgba(58, 58, 58, .8); border: 2px solid #2d2d2d; }
+.sw-sold { background: rgba(214, 69, 65, .75); border: 2px solid #9b1c1c; }
 .sw-owners { background: #dfdf55; border: 2px solid #8a8a12; }
 .dot-owners { background: #c9c93a; }
 .sat-note { bottom: .6rem; }
@@ -614,3 +614,63 @@ input[type="range"]::-moz-range-thumb { width: 18px; height: 18px; border-radius
   .sat-note { display: none; }
   .sat-legend { bottom: 1.5rem; }
 }
+
+/* =========================================================
+   Admin-managed content and live plot status
+   ========================================================= */
+/* Sold plots: red, with a SOLD badge on the plan and the satellite map */
+.plan-overlay .badges text { font: 800 8px/1 Manrope, system-ui, sans-serif; letter-spacing: .06em; fill: #fff; paint-order: stroke; stroke: #9b1c1c; stroke-width: 2.4px; text-anchor: middle; dominant-baseline: central; pointer-events: none; }
+.sat-badge { pointer-events: none; }
+.sat-badge span, .sat-badges .sat-badge span { display: inline-block; transform: translate(-50%, -50%); background: #c9302c; color: #fff; font: 800 .62rem/1 Manrope, system-ui, sans-serif; letter-spacing: .08em; padding: .2rem .35rem; border-radius: 4px; box-shadow: 0 1px 3px rgba(0,0,0,.35); white-space: nowrap; }
+.sat-badges .sat-badge { position: absolute; }
+.badges-off .sat-badge { display: none; }
+.tip-status.is-sold { color: #ff9d98; }
+.panel-sold-note { background: #fde4e3; color: #7d1a17; border-radius: var(--radius); padding: .75rem .9rem; font-weight: 600; font-size: .92rem; margin: 0 0 1rem; }
+
+/* Announcement banner in the hero */
+.hero-announce { display: inline-flex; align-items: center; gap: .6rem; margin-bottom: 1.4rem; padding: .45rem .9rem .45rem .5rem; border-radius: 999px; background: rgba(255,255,255,.12); border: 1px solid rgba(214,189,134,.5); color: var(--white); font-size: .9rem; font-weight: 600; backdrop-filter: blur(4px); }
+.hero-announce b { background: var(--gold); color: var(--green-900); border-radius: 999px; padding: .15rem .55rem; font-size: .72rem; letter-spacing: .08em; text-transform: uppercase; }
+a.hero-announce:hover { background: rgba(255,255,255,.2); }
+
+/* Homepage banner images, cross-fading behind the hero */
+.hero-slides { position: absolute; inset: 0; }
+.hero-slides img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; opacity: 0; transition: opacity 1.6s ease; }
+.hero-slides img.is-on { opacity: 1; }
+.hero-bg.has-images { background: none; }
+.hero-bg.has-images::after { content: ""; position: absolute; inset: 0; background: linear-gradient(100deg, rgba(12, 35, 64, .94) 0%, rgba(12, 35, 64, .75) 42%, rgba(12, 35, 64, .25) 100%); }
+
+/* Gallery */
+.gallery-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 1rem; }
+.gallery-grid figure { margin: 0; border-radius: var(--radius-lg); overflow: hidden; background: var(--green-100); position: relative; }
+.gallery-grid button { all: unset; display: block; cursor: zoom-in; width: 100%; }
+.gallery-grid img { width: 100%; aspect-ratio: 4 / 3; object-fit: cover; display: block; transition: transform .5s var(--ease); }
+.gallery-grid figure:hover img { transform: scale(1.04); }
+.gallery-grid figcaption { position: absolute; inset: auto 0 0; padding: 1.6rem .9rem .7rem; color: #fff; font-size: .9rem; font-weight: 600; background: linear-gradient(transparent, rgba(12,35,64,.85)); }
+.lightbox { border: 0; padding: 0; background: transparent; max-width: min(1100px, 94vw); }
+.lightbox::backdrop { background: rgba(8, 20, 38, .88); }
+.lightbox img { max-width: 100%; max-height: 82vh; display: block; border-radius: 12px; margin: 0 auto; }
+.lightbox p { color: #fff; text-align: center; margin: .8rem 0 0; }
+.lightbox .dialog-close { position: fixed; top: 1rem; right: 1rem; color: #fff; }
+
+/* Featured plots */
+.featured-plots { margin-top: 3rem; }
+.featured-plots h3 { font-size: 1.35rem; margin-bottom: 1rem; }
+.featured-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 1rem; }
+.featured-card { background: var(--white); border: 1px solid var(--line); border-radius: var(--radius-lg); overflow: hidden; display: flex; flex-direction: column; }
+.featured-card .fc-img { aspect-ratio: 16 / 9; background: linear-gradient(135deg, var(--swatch, #e8edf4), var(--green-100)); position: relative; }
+.featured-card .fc-img img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.featured-card .fc-img .status-pill { position: absolute; top: .7rem; left: .7rem; }
+.featured-card .fc-body { padding: 1rem 1.1rem 1.2rem; display: flex; flex-direction: column; gap: .35rem; flex: 1; }
+.featured-card h4 { margin: 0; font-size: 1.1rem; }
+.featured-card .fc-meta { color: var(--muted); font-size: .88rem; margin: 0; }
+.featured-card .fc-price { font-family: var(--font-display); font-size: 1.4rem; color: var(--green-800); margin: .2rem 0 .4rem; }
+.featured-card .btn { margin-top: auto; }
+
+/* Plot photos and notes in the plot details panel */
+.panel-gallery { display: grid; gap: .4rem; margin: 0 0 1rem; }
+.panel-gallery .pg-main { width: 100%; aspect-ratio: 16 / 10; object-fit: cover; border-radius: var(--radius); display: block; }
+.panel-gallery .pg-thumbs { display: flex; gap: .4rem; overflow-x: auto; }
+.panel-gallery .pg-thumbs button { all: unset; cursor: pointer; border-radius: 8px; overflow: hidden; outline: 2px solid transparent; flex: none; }
+.panel-gallery .pg-thumbs button.is-on { outline-color: var(--gold); }
+.panel-gallery .pg-thumbs img { width: 64px; height: 44px; object-fit: cover; display: block; }
+.panel-desc { color: var(--muted); font-size: .94rem; margin: 0 0 1rem; white-space: pre-line; }

@@ -9,17 +9,35 @@
   var $ = function (sel, root) { return (root || document).querySelector(sel); };
   var $$ = function (sel, root) { return Array.prototype.slice.call((root || document).querySelectorAll(sel)); };
   var reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-  // Individual plots (outlines, sizes, facing), traced from the master plan.
-  var plotsReady = fetch("assets/data/plots.json").then(function (r) {
-    if (!r.ok) throw new Error("plots.json HTTP " + r.status);
-    return r.json();
-  });
+  var API = C.api || {};
+  // Individual plots (outlines, sizes, facing, live status and price), from the server's database.
+  function loadPlotsData() {
+    return fetch(API.plots || "/api/public/plots", { cache: "no-store" })
+      .then(function (r) {
+        if (!r.ok) throw new Error("plots HTTP " + r.status);
+        return r.json();
+      })
+      .then(function (d) {
+        // The admin panel says "reserved"; this page's styles call that state "booked".
+        d.plots.forEach(function (p) { if (p.status === "reserved") p.status = "booked"; });
+        return d;
+      });
+  }
+  var plotsReady = loadPlotsData();
+  var plotsNow = plotsReady; // the latest plot data, replaced by live updates
   plotsReady.catch(function () {});
 
   var inr = new Intl.NumberFormat("en-IN", { style: "currency", currency: "INR", maximumFractionDigits: 0 });
-  function lakhs(n) {
+  function lakhsNum(n) {
     var l = n / 100000;
-    return "₹" + (Number.isInteger(l) ? l : l.toFixed(2)) + " Lakhs";
+    return Number.isInteger(l) ? String(l) : l.toFixed(2);
+  }
+  function lakhs(n) {
+    if (n == null || isNaN(n)) return "Price on request";
+    return "₹" + lakhsNum(n) + " Lakhs";
+  }
+  function get(obj, path) {
+    return path.split(".").reduce(function (o, k) { return o == null ? o : o[k]; }, obj);
   }
   function plotById(id) { return plots.filter(function (p) { return p.id === id; })[0]; }
   function escapeHtml(s) {
@@ -46,15 +64,142 @@
       a.href = "https://www.google.com/maps/dir/?api=1&destination=" + encodeURIComponent(dest);
     });
     var map = $("#map-embed");
-    if (map) {
+    if (map && !map.dataset.bound) {
+      map.dataset.bound = "1";
       // Load the map only when it scrolls near view.
       var src = "https://maps.google.com/maps?q=" + encodeURIComponent(dest) + "&z=" + (C.mapCoordinates ? 16 : 14) + "&output=embed";
       onVisible(map, function () { map.src = src; }, "400px");
     }
 
-    if (/0{8,}/.test(C.phone || "") && window.console) {
-      console.warn("[The Bull Assets] Placeholder phone number in assets/js/config.js. Set the real number before launch.");
+    if (!C.phone && window.console) console.warn("[The Bull Assets] Business details didn't load from the server.");
+  }
+
+  /* ---------- 1b. Website content managed in the admin panel ---------- */
+  var heroTimer = null;
+  function applyContent() {
+    var K = C.content;
+    if (!K) return;
+    $$("[data-cms]").forEach(function (el) {
+      var v = get(K, el.dataset.cms);
+      if (typeof v === "string" && v) el.textContent = v;
+    });
+    $$("[data-cms-rich]").forEach(function (el) {
+      var v = get(K, el.dataset.cmsRich);
+      // *word* is shown in the gold italic accent, as in the original headline.
+      if (typeof v === "string" && v) el.innerHTML = escapeHtml(v).replace(/\*([^*]+)\*/g, "<em>$1</em>");
+    });
+
+    // Headline figures: the lowest live price and the number of plot types are worked out, the rest come from the admin panel.
+    var hs = $("#hero-stats");
+    if (hs && K.hero) {
+      var stats = [];
+      if (isFinite(C.minPrice)) stats.push({ label: "Plots from", value: "₹" + lakhsNum(C.minPrice), small: "Lakhs" });
+      if (plots.length) stats.push({ label: "Plot types", value: String(plots.length), small: "" });
+      (K.hero.stats || []).forEach(function (x) { stats.push(x); });
+      hs.innerHTML = stats.map(function (x) {
+        return "<div><dt>" + escapeHtml(x.label) + "</dt><dd>" + escapeHtml(x.value) + (x.small ? " <small>" + escapeHtml(x.small) + "</small>" : "") + "</dd></div>";
+      }).join("");
     }
+
+    // Homepage banner images, cross-fading.
+    var bg = $(".hero-bg");
+    if (bg && K.hero) {
+      var imgs = K.hero.images || [];
+      clearInterval(heroTimer);
+      var old = $(".hero-slides", bg);
+      if (old) old.remove();
+      bg.classList.toggle("has-images", imgs.length > 0);
+      if (imgs.length) {
+        var box = document.createElement("div");
+        box.className = "hero-slides";
+        box.innerHTML = imgs.map(function (u, i) { return '<img src="' + escapeHtml(u) + '" alt=""' + (i ? ' loading="lazy"' : "") + (i === 0 ? ' class="is-on"' : "") + ">"; }).join("");
+        bg.appendChild(box);
+        if (imgs.length > 1 && !reduceMotion) {
+          var at = 0;
+          heroTimer = setInterval(function () {
+            var all = $$("img", box);
+            all[at].classList.remove("is-on");
+            at = (at + 1) % all.length;
+            all[at].classList.add("is-on");
+          }, 6500);
+        }
+      }
+    }
+
+    // Announcement banner.
+    var copy = $(".hero-copy");
+    var ann = $(".hero-announce");
+    if (ann) ann.remove();
+    if (copy && K.announcement && K.announcement.enabled && K.announcement.text) {
+      var a = document.createElement(K.announcement.link ? "a" : "p");
+      a.className = "hero-announce";
+      if (K.announcement.link) a.href = K.announcement.link;
+      a.innerHTML = "<b>New</b>" + escapeHtml(K.announcement.text);
+      copy.insertBefore(a, copy.firstChild);
+    }
+
+    // Amenities and facilities.
+    var feats = $("#features");
+    if (feats && K.amenities && K.amenities.length) {
+      feats.innerHTML = K.amenities.map(function (f) {
+        return '<article class="feature reveal is-visible"><div class="feature-icon"><svg viewBox="0 0 24 24"><path d="' + escapeHtml(f.iconPath || "") + '"/></svg></div>' +
+          "<h3>" + escapeHtml(f.title) + "</h3><p>" + escapeHtml(f.text) + "</p></article>";
+      }).join("");
+    }
+
+    // Location details.
+    if (K.location) {
+      var facts = $("#location-facts");
+      if (facts && K.location.facts) facts.innerHTML = K.location.facts.map(function (f) { return "<div><dt>" + escapeHtml(f.label) + "</dt><dd>" + escapeHtml(f.value) + "</dd></div>"; }).join("");
+      var sv = $("#survey-numbers");
+      if (sv && K.location.surveyNumbers) sv.textContent = K.location.surveyNumbers;
+      var survey = sv && sv.closest("details");
+      if (survey) survey.hidden = !K.location.surveyNumbers;
+    }
+
+    // Gallery.
+    var gal = $("#gallery"), grid = $("#gallery-grid");
+    var items = K.gallery || [];
+    if (gal && grid) {
+      gal.hidden = !items.length;
+      $$("[data-nav-gallery]").forEach(function (li) { li.hidden = !items.length; });
+      grid.innerHTML = items.map(function (g, i) {
+        return '<figure><button type="button" data-gallery-idx="' + i + '" aria-label="View photo' + (g.caption ? ": " + escapeHtml(g.caption) : "") + '">' +
+          '<img src="' + escapeHtml(g.url) + '" alt="' + escapeHtml(g.caption || "Nellai Emirates") + '" loading="lazy"></button>' +
+          (g.caption ? "<figcaption>" + escapeHtml(g.caption) + "</figcaption>" : "") + "</figure>";
+      }).join("");
+    }
+
+    // Prices in the FAQ and the plots intro follow the live prices.
+    var byPrice = plots.slice().sort(function (a, b) { return a.price - b.price; });
+    var varies = plots.some(function (p) { return p.priceVaries; });
+    var faq = $("#faq-prices");
+    if (faq && byPrice.length) {
+      var parts = byPrice.map(function (p, i) { return p.name.replace(" Plot", "") + (i ? "" : " plots" + (varies ? "" : " are")) + (varies ? " from " : " ") + lakhs(p.price); });
+      var last = parts.pop();
+      faq.textContent = (varies ? "Prices start at: " : "") + (parts.length ? parts.join(", ") + " and " + last : last) +
+        (varies ? ". Each plot's exact price is shown when you select it on the master plan." : ", per plot.") +
+        " Registration and stamp duty are paid separately as per government rates.";
+    }
+    var intro = $("#plots-intro");
+    if (intro && varies) intro.textContent = "Prices start from the amounts below and vary with plot size. Select a type to see where those plots are, then pick a plot on the master plan for its exact price.";
+  }
+
+  function initGallery() {
+    var dlg = $("#lightbox");
+    if (!dlg) return;
+    document.addEventListener("click", function (e) {
+      var b = e.target.closest("[data-gallery-idx]");
+      if (!b) return;
+      var g = ((C.content && C.content.gallery) || [])[Number(b.dataset.galleryIdx)];
+      if (!g) return;
+      $("img", dlg).src = g.url;
+      $("img", dlg).alt = g.caption || "";
+      $("p", dlg).textContent = g.caption || "";
+      if (dlg.showModal) dlg.showModal(); else window.open(g.url, "_blank", "noopener");
+    });
+    $("[data-close-dialog]", dlg).addEventListener("click", function () { dlg.close(); });
+    dlg.addEventListener("click", function (e) { if (e.target === dlg) dlg.close(); });
   }
 
   /* ---------- 2. Structured data (SEO) ---------- */
@@ -165,7 +310,10 @@
   }
 
   /* ---------- 5. Plot cards, chips and selects ---------- */
+  var plotsRendered = false;
   function renderPlots() {
+    var again = plotsRendered;
+    plotsRendered = true;
     var grid = $("#plot-grid");
     if (grid) {
       // Show from most affordable upward.
@@ -173,11 +321,11 @@
       grid.innerHTML = ordered.map(function (p) {
         var featured = p.id === "signature";
         return (
-          '<article class="plot-card reveal' + (featured ? " is-featured" : "") + '" style="--swatch:' + p.color + '">' +
+          '<article class="plot-card reveal' + (again ? " is-visible" : "") + (featured ? " is-featured" : "") + '" style="--swatch:' + p.color + '">' +
             (featured ? '<span class="tag">Popular</span>' : "") +
             '<div class="swatch" aria-hidden="true"></div>' +
             "<h3>" + escapeHtml(p.name) + "</h3>" +
-            '<div class="price">' + lakhs(p.price) + " <small>per plot</small></div>" +
+            '<div class="price">' + (p.priceVaries ? '<small style="display:inline;margin:0">from</small> ' : "") + lakhs(p.price) + " <small>" + (p.priceVaries ? "depending on plot size" : "per plot") + "</small></div>" +
             "<p>" + escapeHtml(p.blurb || "") + "</p>" +
             '<div class="card-actions">' +
               '<a class="btn ' + (featured ? "btn-gold" : "btn-primary") + '" href="#enquire" data-enquire-plot="' + p.id + '">Enquire now</a>' +
@@ -190,23 +338,35 @@
 
     var toolbar = $(".plan-toolbar");
     if (toolbar) {
+      var activeType = window.__plan && window.__plan.active ? window.__plan.active() : "all";
+      $$('.chip:not([data-filter="all"])', toolbar).forEach(function (c) { c.remove(); });
       plots.forEach(function (p) {
         var b = document.createElement("button");
-        b.className = "chip";
+        b.className = "chip" + (p.id === activeType ? " is-active" : "");
         b.type = "button";
         b.dataset.filter = p.id;
-        b.setAttribute("aria-pressed", "false");
+        b.setAttribute("aria-pressed", String(p.id === activeType));
         b.style.setProperty("--swatch", p.color);
         b.innerHTML = '<i aria-hidden="true"></i>' + escapeHtml(p.name.replace(" Plot", "")) + ' <span class="chip-price">' + lakhs(p.price) + "</span>";
         toolbar.appendChild(b);
       });
     }
 
-    var opts = plots.map(function (p) { return '<option value="' + p.id + '">' + escapeHtml(p.name) + " (" + lakhs(p.price) + ")</option>"; }).join("");
+    var opts = plots.map(function (p) { return '<option value="' + p.id + '">' + escapeHtml(p.name) + " (" + (p.priceVaries ? "from " : "") + lakhs(p.price) + ")</option>"; }).join("");
     var enq = $("#enquiry-plot");
-    if (enq) enq.insertAdjacentHTML("beforeend", opts);
+    if (enq) {
+      var keep = enq.value;
+      $$("option:not([value=''])", enq).forEach(function (o) { o.remove(); });
+      enq.insertAdjacentHTML("beforeend", opts);
+      enq.value = keep;
+    }
     var emi = $("#emi-plot");
-    if (emi) emi.innerHTML = opts + '<option value="custom">Custom amount</option>';
+    if (emi) {
+      var keepEmi = emi.value;
+      emi.innerHTML = opts + '<option value="custom">Custom amount</option>';
+      if (keepEmi) emi.value = keepEmi;
+    }
+    if (again) return;
 
     document.addEventListener("click", function (e) {
       var enqBtn = e.target.closest("[data-enquire-plot]");
@@ -281,8 +441,7 @@
 
     // Overlay SVG: one clickable shape per plot (from plots.json), grouped by plot type.
     // Falls back to the plot-type overlay if the plot data can't load.
-    var svgReady = plotsReady
-      .then(function (data) {
+    function buildOverlay(data) {
         var groups = {};
         data.plots.forEach(function (p) {
           (groups[p.type] = groups[p.type] || []).push(
@@ -292,14 +451,16 @@
         overlay.innerHTML =
           '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ' + data.page[0] + " " + data.page[1] + '">' +
           '<defs><pattern id="hatch-sold" width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">' +
-          '<rect width="6" height="6" fill="rgba(40,40,40,.55)"/><line x1="0" y1="0" x2="0" y2="6" stroke="rgba(255,255,255,.55)" stroke-width="1.4"/></pattern>' +
+          '<rect width="6" height="6" fill="rgba(201,48,44,.55)"/><line x1="0" y1="0" x2="0" y2="6" stroke="rgba(255,255,255,.55)" stroke-width="1.4"/></pattern>' +
           '<pattern id="hatch-booked" width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">' +
           '<rect width="6" height="6" fill="rgba(201,120,20,.45)"/><line x1="0" y1="0" x2="0" y2="6" stroke="rgba(255,255,255,.6)" stroke-width="1.4"/></pattern></defs>' +
           Object.keys(groups).map(function (k) {
             return '<g class="cat cat-' + k + '" data-cat="' + k + '">' + groups[k].join("") + "</g>";
-          }).join("") + "</svg>";
+          }).join("") + '<g class="badges"></g></svg>';
         return $("svg", overlay);
-      })
+    }
+    var svgReady = plotsReady
+      .then(buildOverlay)
       .catch(function () {
         return fetch("assets/img/plot-overlay.svg")
           .then(function (r) { if (!r.ok) throw new Error(r.status); return r.text(); })
@@ -342,6 +503,13 @@
     }
     window.__plan = {
       filter: filter,
+      active: function () { return active; },
+      // Plots were added, removed, renumbered or re-outlined in the admin panel.
+      setPlotsData: function (d) {
+        svgReady = Promise.resolve(buildOverlay(d));
+        window.__plan.overlay = svgReady;
+        if (apiSat) apiSat.setPlots(d);
+      },
       view: setView,
       overlay: svgReady,
       focusRegion: focusRegion,
@@ -394,7 +562,7 @@
       if (loadingSat) return loadingSat;
       var url = new URL("assets/js/satmap.js", document.baseURI).href;
       var geoReady = fetch("assets/data/geo.json").then(function (r) { if (!r.ok) throw new Error("geo " + r.status); return r.json(); });
-      loadingSat = Promise.all([import(url), geoReady, plotsReady])
+      loadingSat = Promise.all([import(url), geoReady, plotsNow])
         .then(function (res) {
           var mod = res[0];
           return mod.init({
@@ -821,6 +989,13 @@
       if (el.company.value) return; // Spam bot filled the hidden field.
       if (!validate()) return;
       var data = payload();
+      // Sold plots can't be enquired about (the server refuses them too).
+      var askedNo = parseInt(data.plotNo, 10);
+      if (askedNo && window.__finder && window.__finder.status(askedNo) === "sold") {
+        setError("plotNo", "This plot has been sold.");
+        show("Sorry, Plot No. " + escapeHtml(String(askedNo)) + " has been sold. Please choose another plot on the master plan, or leave the plot number empty and we'll suggest similar plots.", "error");
+        return;
+      }
       var who = escapeHtml(data.name);
       var plotTxt = data.plotNo ? (data.kind === "enquiry" ? " about" : " for") + " Plot No. " + escapeHtml(data.plotNo) : "";
       var what = data.kind === "enquiry" ? "enquiry" : "site visit request";
@@ -840,9 +1015,24 @@
         headers: { "Content-Type": "application/json", Accept: "application/json" },
         body: JSON.stringify(body)
       })
-        .then(function (r) { if (!r.ok) throw new Error("HTTP " + r.status); })
+        .then(function (r) {
+          if (r.ok) return;
+          return r.json().catch(function () { return {}; }).then(function (j) {
+            var err = new Error(j.error || "HTTP " + r.status);
+            err.status = r.status;
+            err.body = j;
+            throw err;
+          });
+        })
         .then(function () { done(data, "Thank you, " + who + ". We've received your " + what + plotTxt + " and will call you soon."); })
-        .catch(function () {
+        .catch(function (err) {
+          var j = (err && err.body) || {};
+          if (j.fields) Object.keys(j.fields).forEach(function (f) { setError(f, j.fields[f]); });
+          if (err && (err.status === 409 || err.status === 400 || err.status === 429) && j.error) {
+            show(escapeHtml(j.error), "error");
+            if (j.code === "plot_sold" && window.__finder) window.__finder.reload();
+            return;
+          }
           show('Sorry, we couldn\'t send your request. Please <a href="' + whatsappText(data) + '" target="_blank" rel="noopener">send it on WhatsApp</a> or call <a href="tel:' + C.phone + '">' + escapeHtml(C.phoneDisplay) + "</a>.", "error");
         })
         .finally(function () { btn.disabled = false; btn.textContent = label; });
@@ -860,6 +1050,12 @@
     dlg.addEventListener("click", function (e) { if (e.target === dlg) dlg.close(); }); // click on backdrop
     window.__booking = {
       open: function (plot, kind) {
+        if (!plot) return;
+        if (window.__finder && window.__finder.status(plot.no) === "sold") {
+          var msg = $("#finder-msg");
+          if (msg) msg.textContent = "Plot " + plot.no + " has been sold. Choose an available plot to enquire.";
+          return;
+        }
         kind = kind === "enquiry" ? "enquiry" : "visit";
         bookForm.elements.kind.value = kind;
         $("[data-dialog-kind]", dlg).textContent = kind === "enquiry" ? "Enquire about this plot" : "Book a site visit";
@@ -887,7 +1083,7 @@
     var data = null, byNo = {}, status = {};
     var f = { type: "all", status: "all", size: "" };
     var selected = null;
-    var STATUS_LABEL = { available: "Available", booked: "Booked", sold: "Sold", owners: "Owner's use (not for sale)" };
+    var STATUS_LABEL = { available: "Available", booked: "Reserved", sold: "Sold", owners: "Owner's use (not for sale)" };
     var SIZE_BANDS = [
       { id: "s1", label: "Under 1,500 sq ft", min: 0, max: 1500 },
       { id: "s2", label: "1,500 to 2,000 sq ft", min: 1500, max: 2000 },
@@ -899,6 +1095,8 @@
     panel.innerHTML = '<div class="panel-empty"><span class="spinner" aria-hidden="true"></span> Loading plots…</div>';
 
     function typeOf(p) { return plotById(p.type); }
+    // Each plot carries its own live price from the admin panel (fixed, per sq ft or custom).
+    function priceOf(p) { var t = typeOf(p); return p.price != null ? p.price : t ? t.price : null; }
     // Some outlines carry two or three plot numbers on the master plan (e.g. "529 / 530").
     function numsOf(p) { return [p.no].concat(p.also || []); }
     function label(p) { return numsOf(p).join(" / "); }
@@ -913,7 +1111,7 @@
       var t = typeOf(p);
       return [
         "Plot No. " + label(p),
-        t ? t.name + " (" + lakhs(t.price) + ")" : "Owner's use",
+        t ? t.name + " (" + lakhs(priceOf(p)) + ")" : "Owner's use",
         sizeText(p) ? "approx. " + sizeText(p) : "",
         p.area ? "≈ " + sqft(p.area) + " sq ft" : "",
         p.facing && p.facing.length ? facingText(p) + " facing" : ""
@@ -923,7 +1121,7 @@
       var p = byNo[no];
       if (!p) return "";
       var t = typeOf(p);
-      return "Plot " + label(p) + " · " + (t ? escapeHtml(t.name.replace(" Plot", "")) + " · <b>" + lakhs(t.price) + "</b>" : "Owner's use") +
+      return "Plot " + label(p) + " · " + (t ? escapeHtml(t.name.replace(" Plot", "")) + " · <b>" + lakhs(priceOf(p)) + "</b>" : "Owner's use") +
         ' · <span class="tip-status is-' + status[p.no] + '">' + STATUS_LABEL[status[p.no]] + "</span>";
     }
     function plotLink(no) {
@@ -946,32 +1144,10 @@
     }
     function filtering() { return f.type !== "all" || f.status !== "all" || !!f.size; }
 
-    /* ----- Status: config lists, then optional Google Sheet ----- */
-    function applyConfigStatus() {
-      data.plots.forEach(function (p) { status[p.no] = isSaleable(p) ? "available" : "owners"; });
-      function mark(n, st) { var p = byNo[n]; if (p && status[p.no] !== "owners") status[p.no] = st; }
-      (C.bookedPlots || []).forEach(function (n) { mark(n, "booked"); });
-      (C.soldPlots || []).forEach(function (n) { mark(n, "sold"); });
-    }
-    function loadSheet() {
-      if (!C.statusSheetCsv) return Promise.resolve();
-      return fetch(C.statusSheetCsv, { cache: "no-store" })
-        .then(function (r) { if (!r.ok) throw new Error(r.status); return r.text(); })
-        .then(function (csv) {
-          var rows = csv.split(/\r?\n/).map(function (l) { return l.split(",").map(function (c) { return c.replace(/^"|"$/g, "").trim(); }); });
-          var head = rows.shift().map(function (h) { return h.toLowerCase(); });
-          var ip = head.indexOf("plot"), is = head.indexOf("status");
-          if (ip < 0 || is < 0) throw new Error("Sheet needs 'plot' and 'status' columns");
-          // Start again from the plan + config each time, so a row removed from the sheet takes effect too.
-          applyConfigStatus();
-          rows.forEach(function (r) {
-            var no = parseInt(r[ip], 10), st = (r[is] || "").toLowerCase().replace(/[^a-z]/g, "");
-            if (st === "ownersuse" || st === "owner" || st === "ownerssuse") st = "owners";
-            var q = byNo[no];
-            if (q && /^(available|booked|sold|owners)$/.test(st)) status[q.no] = st;
-          });
-        })
-        .catch(function (e) { if (window.console) console.warn("[Plot status] Could not read the status sheet:", e); });
+    /* ----- Status: live from the admin panel's database ----- */
+    function applyStatus() {
+      status = {};
+      data.plots.forEach(function (p) { status[p.no] = isSaleable(p) ? p.status || "available" : "owners"; });
     }
 
     /* ----- Map styling ----- */
@@ -989,6 +1165,11 @@
           el.classList.toggle("is-out", on && !matches(p));
           el.classList.toggle("is-selected", !!selected && selected.no === p.no);
         });
+        // SOLD badge on every sold plot.
+        var badges = $(".badges", svg);
+        if (badges) badges.innerHTML = data.plots.filter(function (p) { return status[p.no] === "sold"; }).map(function (p) {
+          return '<text x="' + p.c[0] + '" y="' + p.c[1] + '">SOLD</text>';
+        }).join("");
       });
       sync3d();
       syncSat();
@@ -999,7 +1180,8 @@
       var on = filtering();
       api.paint({
         status: function (no) { return status[no]; },
-        out: function (no) { return on && !matches(byNo[no]); },
+        out: function (no) { return on && byNo[no] ? !matches(byNo[no]) : false; },
+        badge: function (no) { return status[no] === "sold" ? { text: "SOLD", cls: "is-sold" } : null; },
         selected: selected ? selected.no : null
       });
       if (first && selected) api.select(selected, window.matchMedia("(max-width: 900px)").matches ? null : popupHtml(selected), null, true);
@@ -1010,15 +1192,14 @@
         ["Category", t ? '<span class="type-badge" style="--swatch:' + t.color + '"><i></i>' + escapeHtml(t.name) + "</span>" : "Owners' use"],
         ["Area", p.area ? "≈ " + sqft(p.area) + " sq ft" : "–"],
         ["Dimensions", sizeText(p) ? "≈ " + sizeText(p) : "–"],
-        t ? ["Price", "<b>" + lakhs(t.price) + "</b>"] : null,
+        t ? ["Price", "<b>" + lakhs(priceOf(p)) + "</b>"] : null,
         ["Availability", '<span class="status-pill is-' + s + '">' + STATUS_LABEL[s] + "</span>"]
       ].filter(Boolean);
       var btns = s === "available" || s === "booked"
         ? '<button type="button" class="btn btn-gold btn-sm" data-enquire-now="' + p.no + '">Enquire now</button>' +
           '<a class="btn btn-whatsapp btn-sm" href="' + whatsappAsk(p) + '" target="_blank" rel="noopener">WhatsApp</a>'
-        : s === "sold"
-          ? '<button type="button" class="btn btn-outline btn-sm" data-enquire-now="' + p.no + '">Ask about similar plots</button>'
-          : "";
+        : "";
+      if (s === "sold") btns = '<p class="sat-pop-fine">This plot has been sold. Similar available plots are listed beside the map.</p>';
       return '<div class="sat-pop"><p class="sat-pop-no">Plot No. ' + label(p) + "</p>" +
         "<dl>" + rows.map(function (r) { return "<div><dt>" + r[0] + "</dt><dd>" + r[1] + "</dd></div>"; }).join("") + "</dl>" +
         (btns ? '<div class="sat-pop-btns">' + btns + "</div>" : "") + "</div>";
@@ -1026,7 +1207,10 @@
     function sync3d() {
       var api = plan.api3d();
       if (!api || !api.highlight) return;
-      api.markSold(data.plots.filter(function (p) { return status[p.no] === "sold" || status[p.no] === "booked"; }));
+      api.markSold(
+        data.plots.filter(function (p) { return status[p.no] === "sold"; }),
+        data.plots.filter(function (p) { return status[p.no] === "booked"; })
+      );
       api.highlight(filtering() ? data.plots.filter(matches) : null);
       api.select(selected);
     }
@@ -1095,7 +1279,7 @@
           '<p class="panel-stat"><b>' + avail + "</b> of " + saleable.length + " plots available</p>" +
           '<ul class="panel-types">' + plots.map(function (t) {
             var n = saleable.filter(function (p) { return p.type === t.id && status[p.no] === "available"; }).length;
-            return '<li style="--swatch:' + t.color + '"><i></i>' + escapeHtml(t.name) + "<span>" + n + " available · " + lakhs(t.price) + "</span></li>";
+            return '<li style="--swatch:' + t.color + '"><i></i>' + escapeHtml(t.name) + "<span>" + n + " available · " + (t.priceVaries ? "from " : "") + lakhs(t.price) + "</span></li>";
           }).join("") + "</ul></div>";
         panelBox.classList.remove("has-plot");
         return;
@@ -1104,12 +1288,21 @@
       var corner = p.facing && p.facing.length > 1;
       var rows = [
         ["Plot type", t ? '<span class="type-badge" style="--swatch:' + t.color + '"><i></i>' + escapeHtml(t.name) + "</span>" : "Owner's use"],
-        t ? ["Price", "<b>" + lakhs(t.price) + "</b>"] : null,
+        t ? ["Price", "<b>" + lakhs(priceOf(p)) + "</b>"] : null,
         sizeText(p) ? ["Size (approx.)", sizeText(p)] : null,
         p.area ? ["Area (approx.)", sqft(p.area) + " sq ft"] : null,
         ["Road facing", facingText(p) + (corner ? ' <span class="pill">Corner plot</span>' : "")],
-        ["Block", escapeHtml(p.blockLabel || "")]
+        ["Block", escapeHtml(p.blockLabel || "")],
+        p.location ? ["Location", escapeHtml(p.location)] : null
       ].filter(Boolean);
+      var imgs = p.images || [];
+      var gallery = imgs.length
+        ? '<div class="panel-gallery"><img class="pg-main" src="' + escapeHtml(imgs[0]) + '" alt="Plot No. ' + label(p) + '">' +
+          (imgs.length > 1 ? '<div class="pg-thumbs">' + imgs.map(function (u, i) {
+            return '<button type="button" data-pg="' + escapeHtml(u) + '"' + (i ? "" : ' class="is-on"') + ' aria-label="Photo ' + (i + 1) + '"><img src="' + escapeHtml(u) + '" alt="" loading="lazy"></button>';
+          }).join("") + "</div>" : "") + "</div>"
+        : "";
+      var desc = p.description ? '<p class="panel-desc">' + escapeHtml(p.description) + "</p>" : "";
       var multi = p.also && p.also.length
         ? '<p class="panel-note">This plot carries ' + (p.also.length === 1 ? "two" : "three") + " numbers on the master plan (" + numsOf(p).join(", ") + "). Ask our team how it is sold.</p>"
         : "";
@@ -1127,7 +1320,10 @@
       } else {
         var similar = data.plots.filter(function (q) { return q.type === p.type && status[q.no] === "available"; })
           .sort(function (a, b) { return dist(a, p) - dist(b, p); }).slice(0, 6);
-        actions = '<p class="panel-note">This plot is ' + s + ". Here are similar " + (t ? t.name.toLowerCase() + "s" : "plots") + " that are still available:</p>" +
+        actions = (s === "booked"
+          ? '<button type="button" class="btn btn-outline btn-block" data-enquire-now="' + p.no + '">Ask if this plot becomes available</button>'
+          : '<p class="panel-sold-note">SOLD · This plot is no longer available.</p>') +
+          '<p class="panel-note">This plot is ' + STATUS_LABEL[s].toLowerCase() + ". Here are similar " + (t ? t.name.toLowerCase() + "s" : "plots") + " that are still available:</p>" +
           '<div class="plot-chips">' + similar.map(function (q) {
             return '<button type="button" class="plot-chip is-available" data-plot="' + q.no + '" style="--swatch:' + t.color + '"><b>' + numsOf(q).join("/") + "</b><small>" + sqft(q.area) + " sq ft</small></button>";
           }).join("") + "</div>" +
@@ -1139,7 +1335,7 @@
         '<div><p class="eyebrow">Plot details</p><h3>Plot No. ' + label(p) + "</h3></div>" +
         '<button type="button" class="panel-nav" data-step="1" aria-label="Next plot">›</button>' +
         '<button type="button" class="panel-close" data-close-plot aria-label="Close plot details">×</button></div>' +
-        '<span class="status-pill is-' + s + '">' + STATUS_LABEL[s] + "</span>" +
+        '<span class="status-pill is-' + s + '">' + STATUS_LABEL[s] + "</span>" + gallery + desc +
         '<dl class="plot-facts">' + rows.map(function (r) { return "<div><dt>" + r[0] + "</dt><dd>" + r[1] + "</dd></div>"; }).join("") + "</dl>" + multi +
         '<div class="panel-actions">' + actions + "</div>" +
         '<p class="panel-fine">Size, area and facing are approximate, read from the master plan. Exact dimensions as per the approved plan and sale documents.</p>';
@@ -1193,13 +1389,41 @@
       renderCounts();
       renderBlocks();
       paintMap();
+      renderFeatured();
       if (!selected) renderPanel();
+    }
+
+    /* ----- Featured plots (chosen in the admin panel) ----- */
+    function renderFeatured() {
+      var box = $("#featured-plots");
+      if (!box) return;
+      var list = ((C.content && C.content.featuredPlots) || []).map(function (n) { return byNo[n]; }).filter(Boolean);
+      box.hidden = !list.length;
+      if (!list.length) { box.innerHTML = ""; return; }
+      box.innerHTML = "<h3>Featured plots</h3>" + '<div class="featured-grid">' + list.map(function (p) {
+        var t = typeOf(p), s = status[p.no];
+        var img = p.images && p.images[0];
+        return '<article class="featured-card" style="--swatch:' + (t ? t.color : "#e8edf4") + '">' +
+          '<div class="fc-img">' + (img ? '<img src="' + escapeHtml(img) + '" alt="" loading="lazy">' : "") +
+          '<span class="status-pill is-' + s + '">' + STATUS_LABEL[s] + "</span></div>" +
+          '<div class="fc-body"><h4>Plot No. ' + label(p) + "</h4>" +
+          '<p class="fc-meta">' + [t ? escapeHtml(t.name) : "", p.area ? "≈ " + sqft(p.area) + " sq ft" : "", p.facing && p.facing.length ? facingText(p) + " facing" : ""].filter(Boolean).join(" · ") + "</p>" +
+          '<p class="fc-price">' + lakhs(priceOf(p)) + "</p>" +
+          '<button type="button" class="btn btn-outline" data-plot="' + p.no + '" data-scroll>View on the master plan</button></div></article>';
+      }).join("") + "</div>";
     }
 
     /* ----- Events ----- */
     document.addEventListener("click", function (e) {
       var t = e.target.closest("[data-plot]");
-      if (t) { select(Number(t.dataset.plot)); return; }
+      if (t) { select(Number(t.dataset.plot), { scroll: t.hasAttribute("data-scroll") }); return; }
+      t = e.target.closest("[data-pg]");
+      if (t) {
+        var main = $(".pg-main", panel);
+        if (main) main.src = t.dataset.pg;
+        $$("[data-pg]", panel).forEach(function (x) { x.classList.toggle("is-on", x === t); });
+        return;
+      }
       t = e.target.closest("[data-block]");
       if (t) { activeBlock = t.dataset.block; renderBlocks(); return; }
       t = e.target.closest("[data-book]");
@@ -1246,30 +1470,101 @@
       setType: function (id) { f.type = id; if (data) refresh(); },
       sync3d: function () { if (data) sync3d(); },
       syncSat: function (first) { if (data) syncSat(first); },
-      status: function (no) { return byNo[no] ? status[byNo[no].no] : null; }
+      status: function (no) { return byNo[no] ? status[byNo[no].no] : null; },
+      reload: function () { if (live) live.reloadPlots(); }
     };
+    var live = null;
+
+    function indexData(d) {
+      data = d;
+      byNo = {};
+      data.plots.forEach(function (p) { numsOf(p).forEach(function (n) { byNo[n] = p; }); });
+      data.blocks.forEach(function (b) { b.nos.forEach(function (n) { if (byNo[n]) byNo[n].blockLabel = b.label; }); });
+      var nos = Object.keys(byNo).map(Number);
+      data.minNo = Math.min.apply(null, nos);
+      data.maxNo = Math.max.apply(null, nos);
+      applyStatus();
+    }
+
+    // New data from the server: statuses and prices always, outlines when plots were added, removed or re-drawn.
+    function applyData(d, geometry) {
+      var selNo = selected ? selected.no : null;
+      indexData(d);
+      if (geometry) plan.setPlotsData(d);
+      selected = selNo != null ? byNo[selNo] || null : null;
+      if (selNo != null && !selected) panelBox.classList.remove("is-open");
+      if (!data.blocks.some(function (b) { return b.id === activeBlock; })) activeBlock = data.blocks[0] && data.blocks[0].id;
+      refresh();
+      renderPanel();
+      var sat = plan.apiSat && plan.apiSat();
+      if (selected && sat && plan.mode() === "sat" && !window.matchMedia("(max-width: 900px)").matches) sat.select(selected, popupHtml(selected), null, false);
+    }
+
+    /* ----- Live updates: the server pushes an event when an admin changes a plot or the content ----- */
+    function startLive() {
+      var known = data.versions || {};
+      var siteV = (C.versions && C.versions.site) || 0;
+      var busyPlots = null;
+      function reloadPlots() {
+        if (busyPlots) return busyPlots;
+        busyPlots = loadPlotsData()
+          .then(function (d) {
+            var geometry = !known.geom || !d.versions || d.versions.geom !== known.geom;
+            known = d.versions || {};
+            plotsNow = Promise.resolve(d);
+            applyData(d, geometry);
+          })
+          .catch(function (e) { if (window.console) console.warn("[Plot status] Could not refresh:", e); })
+          .then(function () { busyPlots = null; });
+        return busyPlots;
+      }
+      function reloadSite() {
+        return fetch(API.site || "/api/public/site", { cache: "no-store" })
+          .then(function (r) { if (!r.ok) throw new Error(r.status); return r.json(); })
+          .then(function (cfg) {
+            Object.assign(C, cfg);
+            plots = C.plots || [];
+            siteV = (C.versions && C.versions.site) || siteV;
+            bindConfig();
+            renderPlots();
+            applyContent();
+            refresh();
+            renderPanel();
+          })
+          .catch(function (e) { if (window.console) console.warn("[Site content] Could not refresh:", e); });
+      }
+      function check() {
+        fetch(API.version || "/api/public/version", { cache: "no-store" })
+          .then(function (r) { return r.ok ? r.json() : null; })
+          .then(function (v) {
+            if (!v) return;
+            if (v.plots !== known.plots) reloadPlots();
+            if (v.site && v.site !== siteV) reloadSite();
+          })
+          .catch(function () {});
+      }
+      if ("EventSource" in window) {
+        var es = new EventSource(API.events || "/api/public/events");
+        es.addEventListener("plots", reloadPlots);
+        es.addEventListener("site", reloadSite);
+        es.addEventListener("open", check); // catch up on anything missed while disconnected
+      }
+      var every = Math.max(15, Number(C.statusRefreshSeconds) || 30) * 1000;
+      setInterval(function () { if (!document.hidden) check(); }, every);
+      document.addEventListener("visibilitychange", function () { if (!document.hidden) check(); });
+      return { reloadPlots: reloadPlots };
+    }
 
     plotsReady
       .then(function (d) {
-        data = d;
-        data.plots.forEach(function (p) { numsOf(p).forEach(function (n) { byNo[n] = p; }); });
-        data.blocks.forEach(function (b) { b.nos.forEach(function (n) { if (byNo[n]) byNo[n].blockLabel = b.label; }); });
-        var nos = Object.keys(byNo).map(Number);
-        data.minNo = Math.min.apply(null, nos);
-        data.maxNo = Math.max.apply(null, nos);
-        applyConfigStatus();
+        indexData(d);
         activeBlock = data.blocks[0] && data.blocks[0].id;
         renderSizeOptions();
         refresh();
         renderPanel();
         var m = /[?&]plot=(\d+)/.exec(location.search);
         if (m && byNo[m[1]]) setTimeout(function () { select(Number(m[1]), { scroll: true }); }, 300);
-        function reload() { return loadSheet().then(function () { refresh(); if (selected) renderPanel(); }); }
-        if (!C.statusSheetCsv) return;
-        // Re-read the sheet now and then, so a status change shows on every view without a reload.
-        var every = Math.max(20, Number(C.statusRefreshSeconds) || 60) * 1000;
-        setInterval(function () { if (!document.hidden) reload(); }, every);
-        return reload();
+        live = startLive();
       })
       .catch(function (err) {
         if (window.console) console.error("[Plot finder]", err);
@@ -1283,6 +1578,8 @@
   function start() {
     bindConfig();
     renderPlots();
+    applyContent();
+    initGallery();
     initHeader();
     initReveal();
     initPlan();
