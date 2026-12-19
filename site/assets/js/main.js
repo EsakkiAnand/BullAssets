@@ -886,6 +886,25 @@
     setTimeout(hideHint, 6000);
   }
 
+  /* ---------- 6b. Amenities: Show All / Show Less ---------- */
+  function initAmenities() {
+    var box = $(".amenities-box"), body = $("#amenities-list"), show = $(".amenities-show"), less = $(".amenities-less");
+    if (!box || !body || !show || !less) return;
+    function set(open) {
+      box.classList.toggle("is-open", open);
+      body.classList.toggle("is-open", open);
+      show.setAttribute("aria-expanded", String(open));
+      if (open) { body.removeAttribute("inert"); less.focus({ preventScroll: true }); }
+      else {
+        body.setAttribute("inert", "");
+        show.focus({ preventScroll: true });
+        if (box.getBoundingClientRect().top < 80) box.scrollIntoView({ behavior: reduceMotion ? "auto" : "smooth", block: "start" });
+      }
+    }
+    show.addEventListener("click", function () { set(true); });
+    less.addEventListener("click", function () { set(false); });
+  }
+
   /* ---------- 7. Bank loans: one swipeable row on small screens ---------- */
   function initLenders() {
     var row = $(".lender-grid");
@@ -1583,6 +1602,7 @@
     initHeader();
     initReveal();
     initPlan();
+    initAmenities();
     initLenders();
     initForms();
     initFinder();

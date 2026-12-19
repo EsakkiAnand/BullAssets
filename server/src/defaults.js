@@ -30,7 +30,7 @@ export const DEFAULT_SITE = {
     phoneDisplay: "+91 63855 43849",
     whatsapp: "916385543849",
     email: "thebullassets01@gmail.com",
-    officeAddress: "Sales Office, Tirunelveli, Tamil Nadu",
+    officeAddress: "Ward 19, Kai Venai Street, Narasinganallur Pettai, Tamil Nadu 627004",
     hours: "Mon to Sun, 9:00 AM to 7:00 PM"
   },
   announcement: { enabled: false, text: "", link: "" },
@@ -40,15 +40,14 @@ export const DEFAULT_SITE = {
     lead: "Nellai Emirates, by The Bull Assets, is a planned layout of house sites inside Tirunelveli Corporation limits, with wide layout roads, two parks and five plot types to suit every budget.",
     images: [],
     stats: [
-      { label: "Roads up to", value: "18", small: "m wide" },
-      { label: "Green parks", value: "2", small: "" }
+      { label: "Main road", value: "60", small: "Feet Road" }
     ]
   },
   project: {
     eyebrow: "Why Nellai Emirates",
     heading: "A layout planned for how families live",
     intro: "Every plot fronts a layout road, the parks sit at both ends of the layout, and the site lies within the city's corporation limits.",
-    about: "Developers of Nellai Emirates: residential house sites in U-Narasinganallur, inside Tirunelveli Corporation limits."
+    about: "Developers of Nellai Emirates: residential house sites in Pettai, inside Tirunelveli Corporation limits."
   },
   amenities: [
     { icon: "building", title: "Inside corporation limits", text: "Located in Ward No. 19, Block No. 06 of Tirunelveli Corporation, at Narasinganallur Village." },
@@ -59,7 +58,7 @@ export const DEFAULT_SITE = {
     { icon: "document", title: "Clear survey details", text: "Every survey number of the layout is listed on the master plan, so you can verify them before you buy." }
   ],
   location: {
-    heading: "In U-Narasinganallur, Tirunelveli",
+    heading: "In Pettai, Tirunelveli",
     siteAddress: "Ward 19, Kai Venai Street, Narasinganallur Pettai, Tamil Nadu 627004",
     lat: 8.7114772,
     lng: 77.656405,
@@ -76,7 +75,7 @@ export const DEFAULT_SITE = {
   // Off: the website shows no prices at all ("Price on request"), and the server doesn't send them.
   pricing: { showPrices: true },
   seo: {
-    description: "Nellai Emirates by The Bull Assets: residential house sites in U-Narasinganallur, inside Tirunelveli Corporation limits. Five plot types, layout roads up to 18 m wide and two parks. Explore the master plan and book a site visit."
+    description: "Nellai Emirates by The Bull Assets: DTCP & RERA approved residential house sites in Pettai, inside Tirunelveli Corporation limits. Five plot types, a 60 feet road and 24 world-class amenities. Explore the master plan and book a site visit."
   }
 };
 
