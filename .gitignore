@@ -12,9 +12,10 @@ server/node_modules/
 *.db-wal
 .env
 
-# Vercel build output and local settings
+# Cloudflare build output and local state
 public/
-.vercel/
+.wrangler/
+.dev.vars*
 node_modules/
 .env*
 !.env.example

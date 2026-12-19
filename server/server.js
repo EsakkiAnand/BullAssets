@@ -3,15 +3,18 @@
  *
  *   npm start
  *
- * On Vercel the same handler runs as a serverless function instead (see api/index.js and vercel.json).
+ * On Cloudflare the same handler runs as a Worker instead (see worker/index.js and wrangler.jsonc).
  *
- * Settings: see server/src/app.js. Locally the database is a SQLite file in server/data unless
- * TURSO_DATABASE_URL is set, and uploads go to server/data/uploads unless BLOB_READ_WRITE_TOKEN is set.
+ * Settings: see server/src/app.js and server/src/platform-node.js. The database is a SQLite file
+ * in server/data, and uploads go to server/data/uploads.
  *   PORT   default 8080
  *   HOST   default 127.0.0.1 (0.0.0.0 when NODE_ENV=production)
  */
 import http from "node:http";
-import { handle, getDb, config } from "./src/app.js";
+import { useNode } from "./src/platform-node.js";
+import { handle, getDb } from "./src/app.js";
+
+const config = useNode();
 
 const prod = process.env.NODE_ENV === "production";
 const port = Number(process.env.PORT) || 8080;

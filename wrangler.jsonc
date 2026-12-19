@@ -1,0 +1,27 @@
+// Cloudflare Workers configuration. Deploy with:  npm run cf:deploy   (see server/README.md)
+{
+  "$schema": "./node_modules/wrangler/config-schema.json",
+  "name": "bullassets",
+  "main": "worker/index.js",
+  "compatibility_date": "2026-12-01",
+  "compatibility_flags": ["nodejs_compat"],
+
+  // site/ copied to public/ by the build; files found there are served by the CDN without the Worker.
+  "build": { "command": "node scripts/build-cloudflare.js" },
+  "assets": { "directory": "./public" },
+
+  // Created with `npx wrangler d1 create bullassets` and `npx wrangler kv namespace create UPLOADS`;
+  // paste the ids they print here.
+  "d1_databases": [
+    { "binding": "DB", "database_name": "bullassets", "database_id": "7d06a449-26b0-4597-9424-5d01364cd382" }
+  ],
+  "kv_namespaces": [
+    { "binding": "UPLOADS", "id": "288002aef45443c497560e582a17b83f" }
+  ],
+
+  "vars": {
+    "ADMIN_EMAIL": "",
+    "ROUTING_PROVIDER": ""
+  },
+  "observability": { "enabled": true }
+}

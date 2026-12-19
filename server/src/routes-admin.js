@@ -3,10 +3,11 @@
  * CSRF token and the right permission for the admin's role. Every change is written to the activity log.
  */
 import {
-  allPlots, getPlot, categories, getMeta, setMeta, getSite, logActivity, bumpPlots, priceOf, STATUSES
+  plotSummaries, plotsJson, getPlot, categories, getMeta, setMeta, getSite, logActivity, bumpPlots, priceOf, STATUSES
 } from "./db.js";
-import { sendJson, readBody, HttpError, cookie, bad } from "./http.js";
+import { sendJson, readBody, HttpError, cookie, bad, RawJson } from "./http.js";
 import { saveUpload, removeUpload as deleteUpload } from "./storage.js";
+import { platform } from "./platform.js";
 import * as auth from "./auth.js";
 import * as v from "./validate.js";
 import { AMENITY_ICONS } from "./defaults.js";
@@ -61,10 +62,10 @@ async function saveImage(ctx, dataUrl) {
   const isWebp = buf.subarray(0, 4).toString("latin1") === "RIFF" && buf.subarray(8, 12).toString("latin1") === "WEBP";
   const ext = isWebp ? "webp" : isJpeg ? "jpg" : isPng ? "png" : null;
   if (!ext) throw bad("That file isn't a valid image.");
-  return saveUpload(buf, ext, ctx.config.uploadsDir);
+  return saveUpload(buf, ext);
 }
 async function removeUpload(ctx, url) {
-  await deleteUpload(url, ctx.config.uploadsDir);
+  await deleteUpload(url);
 }
 
 /* ---------- Plot changes ---------- */
@@ -257,7 +258,7 @@ const SECTION_NAMES = {
 /* ---------- Dashboard ---------- */
 
 async function stats(db) {
-  const plots = await allPlots(db);
+  const plots = await plotSummaries(db);
   const by = (s) => plots.filter((p) => p.status === s);
   const sum = (list, f) => list.reduce((t, p) => t + (f(p) || 0), 0);
   const cats = (await categories(db)).map((c) => {
@@ -313,11 +314,12 @@ export async function handleAdmin(ctx) {
       throw new HttpError(401, "The e-mail or password is incorrect.");
     }
     await auth.recordSuccess(db, row);
+    if (auth.needsRehash(row.pass_hash)) await db.run("UPDATE admins SET pass_hash = ? WHERE id = ?", await auth.hashPassword(password), row.id);
     await auth.purgeSessions(db);
     const s = await auth.createSession(db, row.id, ip, req.headers["user-agent"]);
     await logActivity(db, row, "auth.login", `${row.name} signed in`, { entity: "admin", entityId: row.id });
     return sendJson(res, 200, { admin: adminView(row), csrf: s.csrf }, {
-      "Set-Cookie": cookie(auth.COOKIE, s.token, { secure: ctx.config.secureCookies, maxAge: auth.ABSOLUTE_MS / 1000 })
+      "Set-Cookie": cookie(auth.COOKIE, s.token, { secure: platform().secureCookies, maxAge: auth.ABSOLUTE_MS / 1000 })
     });
   }
 
@@ -331,7 +333,7 @@ export async function handleAdmin(ctx) {
   if (p === "/api/admin/logout" && M === "POST") {
     await auth.destroySession(db, ctx.token);
     await logActivity(db, admin, "auth.logout", `${admin.name} signed out`, { entity: "admin", entityId: admin.id });
-    return sendJson(res, 200, { ok: true }, { "Set-Cookie": cookie(auth.COOKIE, "", { secure: ctx.config.secureCookies, maxAge: 0 }) });
+    return sendJson(res, 200, { ok: true }, { "Set-Cookie": cookie(auth.COOKIE, "", { secure: platform().secureCookies, maxAge: 0 }) });
   }
   if (p === "/api/admin/password" && M === "POST") {
     const b = await readBody(req, 4 * 1024);
@@ -361,15 +363,14 @@ export async function handleAdmin(ctx) {
   if (p === "/api/admin/plots" && M === "GET") {
     need(ctx, "plots.read");
     const lay = await layout(db);
-    const enqCounts = Object.fromEntries((await db.all("SELECT plot_no, COUNT(*) n FROM enquiries WHERE plot_no IS NOT NULL GROUP BY plot_no")).map((r) => [r.plot_no, r.n]));
-    return sendJson(res, 200, {
-      plots: (await allPlots(db)).map((x) => ({ ...x, enquiries: enqCounts[x.no] || 0 })),
+    const rest = JSON.stringify({
       categories: await categories(db),
       blocks: await db.all("SELECT id, label FROM blocks ORDER BY sort, id"),
       layout: { page: lay.page, ftPerPt: lay.ftPerPt, reserved: lay.reserved },
       facings: v.FACINGS,
       versions: { plots: Number(await getMeta(db, "plotsVersion")), geom: Number(await getMeta(db, "geomVersion")) }
     });
+    return sendJson(res, 200, new RawJson('{"plots":' + (await plotsJson(db, "admin")) + "," + rest.slice(1)));
   }
   if (p === "/api/admin/plots" && M === "POST") {
     need(ctx, "plots.write");
@@ -405,7 +406,7 @@ export async function handleAdmin(ctx) {
     const changed = [];
     const writes = [];
     const now = Date.now();
-    const current = new Map((await allPlots(db)).map((x) => [x.no, x]));
+    const current = new Map((await plotSummaries(db)).map((x) => [x.no, x]));
     for (const no of nos) {
       const before = current.get(no);
       if (!before || before.status === status) continue;
@@ -503,10 +504,10 @@ export async function handleAdmin(ctx) {
     const rate = "rate_sqft" in ch ? ch.rate_sqft : cat.rate_sqft;
     if (pricing === "sqft" && !(rate > 0)) throw bad("Enter the price per sq ft.", { rate_sqft: "Required for per sq ft pricing." });
     if (!Object.keys(ch).length) throw bad("Nothing to change.");
-    const before = (await allPlots(db)).filter((x) => x.type === cat.id);
+    const before = (await plotSummaries(db)).filter((x) => x.type === cat.id);
     const keys = Object.keys(ch);
     await db.run(`UPDATE categories SET ${keys.map((k) => k + " = ?").join(", ")} WHERE id = ?`, ...keys.map((k) => ch[k]), cat.id);
-    const after = (await allPlots(db)).filter((x) => x.type === cat.id);
+    const after = (await plotSummaries(db)).filter((x) => x.type === cat.id);
     const moved = after.filter((x, i) => x.price !== before[i].price).length;
     const parts = [];
     if (ch.pricing && ch.pricing !== cat.pricing) parts.push(`pricing set to ${ch.pricing === "sqft" ? "per sq ft" : "fixed per plot"}`);
@@ -526,10 +527,10 @@ export async function handleAdmin(ctx) {
     const rate = mode === "sqft" ? v.num(b.rate_sqft, "rate_sqft", { min: 1, max: 1000000, required: true }) : null;
     const nos = [...new Set(v.list(b.nos, "nos", { max: 2000 }).map((n) => v.num(n, "nos", { min: 1, integer: true })))];
     if (!nos.length) throw bad("Select at least one plot.");
-    const before = Object.fromEntries((await allPlots(db)).map((x) => [x.no, x.price]));
+    const before = Object.fromEntries((await plotSummaries(db)).map((x) => [x.no, x.price]));
     const now = Date.now();
     await db.batch(nos.map((n) => ["UPDATE plots SET price_mode = ?, rate_sqft = ?, custom_price = NULL, updated_at = ? WHERE no = ?", mode, rate, now, n]));
-    const after = (await allPlots(db)).filter((x) => nos.includes(x.no));
+    const after = (await plotSummaries(db)).filter((x) => nos.includes(x.no));
     const moved = after.filter((x) => x.price !== before[x.no]);
     await logActivity(db, admin, "plot.price",
       `${nos.length} plots set to ${mode === "sqft" ? "₹" + rate + " per sq ft" : "their category price"} (${moved.length} prices changed)`,

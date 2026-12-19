@@ -1,13 +1,13 @@
 /**
- * Admin authentication: scrypt password hashes, server-side sessions in an HttpOnly cookie,
+ * Admin authentication: PBKDF2 password hashes with a secret pepper, server-side sessions in an HttpOnly cookie,
  * a CSRF token per session, login lockout and rate limiting, and role-based permissions.
  */
 import crypto from "node:crypto";
 import { promisify } from "node:util";
+import { platform } from "./platform.js";
 
 const scrypt = promisify(crypto.scrypt);
-const KEYLEN = 64;
-const SCRYPT = { N: 16384, r: 8, p: 1, maxmem: 64 * 1024 * 1024 };
+const SCRYPT_MAXMEM = 64 * 1024 * 1024;
 
 export const COOKIE = "ba_admin";
 export const IDLE_MS = 2 * 60 * 60 * 1000; // sign out after 2 hours without activity
@@ -40,23 +40,69 @@ export function permsOf(role) {
   return all.filter((p) => can({ role }, p));
 }
 
-/* ---------- Passwords ---------- */
+/* ---------- Passwords ----------
+ * PBKDF2-SHA256 through Web Crypto, which runs as native code on Node and on Cloudflare Workers.
+ * Cloudflare's free plan allows 10 ms of CPU per request, and a sign-in or password change can need
+ * two hashes (check the old one, store the new one), so each is kept to about 2 ms. To make up for that, the password is first mixed with PASSWORD_PEPPER, a secret
+ * kept outside the database (a Cloudflare secret): a stolen copy of the database alone can't be
+ * cracked offline. Stored as  pbkdf2$<iterations>$<p = peppered | n = not>$<salt>$<hash>.
+ * Older scrypt hashes are still accepted on Node and are replaced at the next sign-in. */
+
+const ITERATIONS = 5000;
+const subtle = globalThis.crypto.subtle;
+const utf8 = (s) => new TextEncoder().encode(s);
+const pepper = () => process.env.PASSWORD_PEPPER || "";
+
+async function pbkdf2(pw, salt, iterations, peppered) {
+  let input = utf8(pw);
+  if (peppered) {
+    const k = await subtle.importKey("raw", utf8(pepper()), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+    input = new Uint8Array(await subtle.sign("HMAC", k, input));
+  }
+  const key = await subtle.importKey("raw", input, "PBKDF2", false, ["deriveBits"]);
+  return Buffer.from(await subtle.deriveBits({ name: "PBKDF2", hash: "SHA-256", salt, iterations }, key, 256));
+}
 
 export async function hashPassword(pw) {
   const salt = crypto.randomBytes(16);
-  const key = await scrypt(pw, salt, KEYLEN, SCRYPT);
-  return `scrypt$${SCRYPT.N}$${SCRYPT.r}$${SCRYPT.p}$${salt.toString("base64")}$${key.toString("base64")}`;
+  const peppered = !!pepper();
+  const key = await pbkdf2(pw, salt, ITERATIONS, peppered);
+  return `pbkdf2$${ITERATIONS}$${peppered ? "p" : "n"}$${salt.toString("base64")}$${key.toString("base64")}`;
 }
+
 export async function verifyPassword(pw, stored) {
   try {
-    const [alg, N, r, p, salt, key] = stored.split("$");
-    if (alg !== "scrypt") return false;
-    const expect = Buffer.from(key, "base64");
-    const got = await scrypt(pw, Buffer.from(salt, "base64"), expect.length, { N: +N, r: +r, p: +p, maxmem: SCRYPT.maxmem });
-    return crypto.timingSafeEqual(expect, got);
+    const parts = String(stored).split("$");
+    if (parts[0] === "pbkdf2") {
+      const [, iter, flag, salt, key] = parts;
+      if (flag === "p" && !pepper()) {
+        console.error("A password hash needs PASSWORD_PEPPER, which isn't set.");
+        return false;
+      }
+      const n = Number(iter);
+      if (!(n >= 1000 && n <= 100000)) return false;
+      const expect = Buffer.from(key, "base64");
+      const got = await pbkdf2(pw, Buffer.from(salt, "base64"), n, flag === "p");
+      return expect.length === got.length && crypto.timingSafeEqual(expect, got);
+    }
+    if (parts[0] === "scrypt") {
+      // Far over the Workers free plan's CPU limit, so only checked on Node (before moving to Cloudflare).
+      if (platform().name !== "node") return false;
+      const [, N, r, p, salt, key] = parts;
+      const expect = Buffer.from(key, "base64");
+      const got = await scrypt(pw, Buffer.from(salt, "base64"), expect.length, { N: +N, r: +r, p: +p, maxmem: SCRYPT_MAXMEM });
+      return crypto.timingSafeEqual(expect, got);
+    }
+    return false;
   } catch {
     return false;
   }
+}
+
+/** True when a hash should be replaced: an older method, another strength, or the pepper changed. */
+export function needsRehash(stored) {
+  const [alg, iter, flag] = String(stored).split("$");
+  return alg !== "pbkdf2" || Number(iter) !== ITERATIONS || flag !== (pepper() ? "p" : "n");
 }
 // Same cost as a real check, so an unknown e-mail takes as long as a wrong password.
 let dummyHash = null;

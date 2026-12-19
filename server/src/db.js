@@ -1,10 +1,8 @@
 /**
- * Database: Turso (libSQL) in production, a local SQLite file in development. Same SQL either way.
+ * Database: Cloudflare D1 in production, a local SQLite file in development. Same SQL either way.
  * Holds plots, categories, enquiries, website content, admin users, sessions, rate limits and the activity log.
  */
-import fs from "node:fs";
-import path from "node:path";
-import { connect } from "./sql.js";
+import { platform } from "./platform.js";
 import { DEFAULT_CATEGORIES, DEFAULT_SITE } from "./defaults.js";
 
 export const STATUSES = ["available", "reserved", "sold", "hidden"];
@@ -72,6 +70,7 @@ export const SCHEMA = `
       updated_at INTEGER NOT NULL
     );
     CREATE INDEX IF NOT EXISTS plots_status ON plots(status);
+    CREATE INDEX IF NOT EXISTS plots_block ON plots(block, status);
 
     CREATE TABLE IF NOT EXISTS enquiries (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -133,20 +132,23 @@ export const SCHEMA = `
     );
   `;
 
+/** The schema as separate statements (D1 runs them as one batch). */
+export const SCHEMA_STATEMENTS = SCHEMA.split(";").map((s) => s.trim()).filter(Boolean);
+
 /** Connect, create the tables if needed and load the first plots. Safe to run on every cold start. */
-export async function openDb({ url, authToken, siteDir }) {
-  if (url.startsWith("file:")) fs.mkdirSync(path.dirname(path.resolve(url.slice(5))), { recursive: true });
-  const db = connect({ url, authToken });
-  if (url.startsWith("file:")) await db.exec("PRAGMA journal_mode = WAL; PRAGMA busy_timeout = 5000;");
-  await db.exec(SCHEMA);
-  await seed(db, siteDir);
+export async function openDb() {
+  const db = await platform().openSql();
+  await db.batch(SCHEMA_STATEMENTS.map((s) => [s]));
+  await seed(db);
   return db;
 }
 
-async function seed(db, siteDir) {
+async function seed(db) {
   if (await db.get("SELECT value FROM meta WHERE key = 'seeded'")) return;
   const now = Date.now();
-  const src = JSON.parse(fs.readFileSync(path.join(siteDir, "assets/data/plots.json"), "utf8"));
+  const txt = await platform().readSiteFile("assets/data/plots.json");
+  if (!txt) throw new Error("site/assets/data/plots.json is missing: it's needed to create the first plots.");
+  const src = JSON.parse(txt);
   const list = [];
   DEFAULT_CATEGORIES.forEach((c, i) => list.push(["INSERT OR IGNORE INTO categories (id, name, color, base_price, blurb, sort) VALUES (?, ?, ?, ?, ?, ?)", c.id, c.name, c.color, c.base_price, c.blurb, i]));
   src.blocks.forEach((b, i) => list.push(["INSERT OR IGNORE INTO blocks (id, label, sort) VALUES (?, ?, ?)", b.id, b.label, i]));
@@ -229,13 +231,58 @@ export function rowToPlot(r) {
   };
 }
 
-export async function allPlots(db) {
-  const cats = Object.fromEntries((await categories(db)).map((c) => [c.id, c]));
-  return (await db.all("SELECT * FROM plots ORDER BY no")).map((r) => {
-    const p = rowToPlot(r);
-    p.price = priceOf(p, cats[p.type]);
-    return p;
-  });
+/*
+ * Whole plot lists are built as JSON by the database itself: on Cloudflare the query runs inside D1,
+ * so the Worker only passes the text on instead of parsing and re-serialising 565 outlines, which
+ * would use most of the free plan's 10 ms of CPU per request.
+ */
+
+/** The plot's price in SQL (plots p LEFT JOIN categories c): the same rules as priceOf(). */
+const PRICE_SQL = `CASE
+    WHEN p.price_mode = 'custom' AND p.custom_price > 0 THEN p.custom_price
+    WHEN p.price_mode = 'sqft' AND p.rate_sqft > 0 AND p.area > 0 THEN CAST(round(p.area * p.rate_sqft) AS INTEGER)
+    WHEN c.id IS NULL THEN NULL
+    WHEN c.pricing = 'sqft' AND c.rate_sqft > 0 AND p.area > 0 THEN CAST(round(p.area * c.rate_sqft) AS INTEGER)
+    ELSE c.base_price END`;
+const arr = (col) => `json(COALESCE(NULLIF(${col}, ''), '[]'))`;
+export const PUBLIC_STATUSES = ["available", "reserved", "sold"];
+const PUBLIC_SQL = "('available', 'reserved', 'sold')";
+
+/** Every plot without its outline: number, type, block, status, area, sold price and current price. */
+export async function plotSummaries(db) {
+  return db.all(`SELECT p.no, p.type, p.block, p.status, p.area, p.sold_price, ${PRICE_SQL} AS price
+    FROM plots p LEFT JOIN categories c ON c.id = p.type ORDER BY p.no`);
+}
+
+/**
+ * The plot list as JSON text. "public": what the website shows (plots that aren't hidden);
+ * "admin": every plot with all its fields and the number of enquiries about it.
+ * (D1 allows 32 arguments per SQL function, hence json_object plus json_insert for the admin fields.)
+ */
+export async function plotsJson(db, which) {
+  let obj = `json_object('no', p.no, 'also', ${arr("p.also")}, 'type', p.type, 'block', p.block, 'w', p.w, 'd', p.d,
+    'area', p.area, 'facing', ${arr("p.facing")}, 'c', json(p.c), 'poly', json(p.poly), 'status', p.status,
+    'price', ${PRICE_SQL}, 'images', ${arr("p.images")}, 'description', p.description, 'location', p.location)`;
+  let from = "plots p LEFT JOIN categories c ON c.id = p.type";
+  let where = `WHERE p.status IN ${PUBLIC_SQL}`;
+  if (which === "admin") {
+    obj = `json_insert(${obj}, '$.price_mode', p.price_mode, '$.rate_sqft', p.rate_sqft, '$.custom_price', p.custom_price,
+      '$.sold_price', p.sold_price, '$.sold_at', p.sold_at, '$.status_changed_at', p.status_changed_at,
+      '$.created_at', p.created_at, '$.updated_at', p.updated_at, '$.enquiries', COALESCE(e.n, 0))`;
+    from += " LEFT JOIN (SELECT plot_no, COUNT(*) n FROM enquiries WHERE plot_no IS NOT NULL GROUP BY plot_no) e ON e.plot_no = p.no";
+    where = "";
+  }
+  const r = await db.get(`SELECT json_group_array(json(j)) AS j FROM (SELECT ${obj} AS j FROM ${from} ${where} ORDER BY p.no)`);
+  return r.j;
+}
+
+/** The website's blocks, each with the numbers of its visible plots, as JSON text. */
+export async function publicBlocksJson(db) {
+  const nos = `(SELECT json_group_array(no) FROM (SELECT no FROM plots WHERE block = b.id AND status IN ${PUBLIC_SQL} ORDER BY no))`;
+  const r = await db.get(`SELECT json_group_array(json(j)) AS j FROM (
+    SELECT json_object('id', b.id, 'label', b.label, 'nos', json(${nos})) AS j FROM blocks b
+    WHERE EXISTS (SELECT 1 FROM plots WHERE block = b.id AND status IN ${PUBLIC_SQL}) ORDER BY b.sort, b.id)`);
+  return r.j;
 }
 
 export async function getPlot(db, no) {

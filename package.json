@@ -2,19 +2,24 @@
   "name": "bullassets",
   "version": "2.0.0",
   "private": true,
-  "description": "Nellai Emirates website, admin panel and API (The Bull Assets). Runs on Vercel or as a plain Node server.",
+  "description": "Nellai Emirates website, admin panel and API (The Bull Assets). Runs on Cloudflare Workers or as a plain Node server.",
   "type": "module",
   "engines": {
     "node": "22.x"
   },
   "scripts": {
     "start": "node --env-file-if-exists=.env server/server.js",
-    "build": "node scripts/build-vercel.js",
-    "admin:reset-password": "node --env-file-if-exists=.env server/scripts/reset-password.js",
-    "db:import-local": "node --no-warnings=ExperimentalWarning --env-file-if-exists=.env server/scripts/import-local-db.js"
+    "build": "node scripts/build-cloudflare.js",
+    "cf:dev": "wrangler dev",
+    "cf:deploy": "wrangler deploy",
+    "cf:import-local": "node --no-warnings=ExperimentalWarning server/scripts/import-to-cloudflare.js",
+    "cf:reset-password": "node server/scripts/reset-password-cloudflare.js",
+    "admin:reset-password": "node --env-file-if-exists=.env server/scripts/reset-password.js"
   },
   "dependencies": {
-    "@libsql/client": "^0.18.0",
-    "@vercel/blob": "^3.0.0"
+    "@libsql/client": "^0.18.0"
+  },
+  "devDependencies": {
+    "wrangler": "^4.172.1"
   }
 }

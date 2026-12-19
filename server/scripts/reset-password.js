@@ -1,11 +1,14 @@
 /**
  * Give an admin a new temporary password (for a forgotten password, or a locked account).
  *   npm run admin:reset-password -- someone@example.com
- * Uses the same database as the site: TURSO_DATABASE_URL / TURSO_AUTH_TOKEN from .env or the
- * environment (the live Turso database), otherwise the local file in server/data.
+ * This resets an admin in the LOCAL database (server/data). For the live site on Cloudflare use
+ *   npm run cf:reset-password -- someone@example.com
  * Prints the temporary password; the admin must choose a new one at their next sign-in.
  */
+import { useNode } from "../src/platform-node.js";
 import { getDb } from "../src/app.js";
+
+useNode();
 import { logActivity } from "../src/db.js";
 import { hashPassword, randomPassword } from "../src/auth.js";
 

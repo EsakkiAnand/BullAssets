@@ -1,8 +1,6 @@
 /**
- * Small HTTP toolkit: JSON bodies with size limits, cookies, errors, static files.
+ * Small HTTP toolkit: JSON bodies with size limits, cookies, errors. Works on Node and on Cloudflare Workers.
  */
-import fs from "node:fs";
-import path from "node:path";
 
 export class HttpError extends Error {
   constructor(status, message, extra) {
@@ -13,8 +11,13 @@ export class HttpError extends Error {
 }
 export const bad = (msg, fields) => new HttpError(400, msg, fields ? { fields } : undefined);
 
+/** A response body that is already JSON text (built by the database), sent as is. */
+export class RawJson {
+  constructor(text) { this.text = text; }
+}
+
 export function sendJson(res, status, body, headers = {}) {
-  const data = JSON.stringify(body);
+  const data = body instanceof RawJson ? body.text : JSON.stringify(body);
   res.writeHead(status, {
     "Content-Type": "application/json; charset=utf-8",
     "Content-Length": Buffer.byteLength(data),
@@ -70,66 +73,16 @@ export function cookie(name, value, opts) {
   return parts.join("; ");
 }
 
-export function clientIp(req, trustProxy) {
-  if (trustProxy) {
-    const f = String(req.headers["x-forwarded-for"] || "").split(",")[0].trim();
-    if (f) return f;
-  }
-  return (req.socket && req.socket.remoteAddress) || "";
-}
 
-/* ---------- Static files ---------- */
+/* ---------- Not found ---------- */
 
-const TYPES = {
-  ".html": "text/html; charset=utf-8", ".css": "text/css; charset=utf-8", ".js": "text/javascript; charset=utf-8",
-  ".mjs": "text/javascript; charset=utf-8", ".json": "application/json; charset=utf-8", ".svg": "image/svg+xml",
-  ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".webp": "image/webp", ".gif": "image/gif",
-  ".ico": "image/x-icon", ".pdf": "application/pdf", ".txt": "text/plain; charset=utf-8", ".xml": "application/xml; charset=utf-8",
-  ".webmanifest": "application/manifest+json", ".woff2": "font/woff2"
-};
-
-/** Resolve a URL path inside root, refusing anything that escapes it. */
-export function safeJoin(root, urlPath) {
-  let p;
-  try { p = decodeURIComponent(urlPath); } catch { return null; }
-  if (p.includes("\0")) return null;
-  const full = path.resolve(root, "." + path.posix.normalize("/" + p));
-  if (full !== root && !full.startsWith(root + path.sep)) return null;
-  return full;
-}
-
-export function serveFile(req, res, file, cacheControl, transform) {
-  fs.stat(file, (err, st) => {
-    if (err || !st.isFile()) return notFound(res);
-    const ext = path.extname(file).toLowerCase();
-    const type = TYPES[ext] || "application/octet-stream";
-    const etag = `W/"${st.size.toString(16)}-${Math.floor(st.mtimeMs).toString(16)}"`;
-    const headers = { "Content-Type": type, "Cache-Control": cacheControl, "Last-Modified": st.mtime.toUTCString() };
-    if (transform) {
-      fs.readFile(file, "utf8", (e, txt) => {
-        if (e) return notFound(res);
-        const out = transform(txt);
-        res.writeHead(200, { ...headers, "Content-Length": Buffer.byteLength(out) });
-        res.end(req.method === "HEAD" ? undefined : out);
-      });
-      return;
-    }
-    headers.ETag = etag;
-    if (req.headers["if-none-match"] === etag) { res.writeHead(304, headers); return res.end(); }
-    headers["Content-Length"] = st.size;
-    res.writeHead(200, headers);
-    if (req.method === "HEAD") return res.end();
-    fs.createReadStream(file).pipe(res);
-  });
-}
-
-let notFoundPage = null;
-export function setNotFoundPage(file) { notFoundPage = file; }
+let notFoundHtml = null;
+/** The page shown for a missing page (site/404.html), set once at start-up. */
+export function setNotFoundPage(html) { notFoundHtml = html; }
 export function notFound(res) {
-  if (notFoundPage && fs.existsSync(notFoundPage)) {
-    const html = fs.readFileSync(notFoundPage);
+  if (notFoundHtml) {
     res.writeHead(404, { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-cache" });
-    return res.end(html);
+    return res.end(notFoundHtml);
   }
   res.writeHead(404, { "Content-Type": "text/plain; charset=utf-8" });
   res.end("Not found");

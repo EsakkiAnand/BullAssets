@@ -2,16 +2,14 @@
  * Public API used by the website: business details and content, plots with live status and prices,
  * the version numbers pages poll for live updates, and the enquiry form.
  */
-import { allPlots, categories, getMeta, getSite, logActivity } from "./db.js";
-import { sendJson, readBody, HttpError } from "./http.js";
+import { plotSummaries, plotsJson, publicBlocksJson, categories, getMeta, getSite, logActivity } from "./db.js";
+import { sendJson, readBody, HttpError, RawJson } from "./http.js";
 import { AMENITY_ICONS, BRAND } from "./defaults.js";
 import { rateLimiter } from "./auth.js";
 import * as v from "./validate.js";
 import { publicPlaces } from "./places.js";
 
 const enquiryLimit = rateLimiter("enquiry", 6, 10 * 60 * 1000); // per IP: 6 enquiries in 10 minutes
-const PUBLIC_STATUS = new Set(["available", "reserved", "sold"]);
-
 async function versions(db) {
   const rows = await db.all("SELECT key, value FROM meta WHERE key IN ('plotsVersion', 'geomVersion', 'siteVersion')");
   const m = Object.fromEntries(rows.map((r) => [r.key, Number(r.value)]));
@@ -51,8 +49,7 @@ async function categoryPrices(db, plots) {
 
 export async function publicConfig(db) {
   const site = await getSite(db);
-  const plots = await allPlots(db);
-  const cats = await categoryPrices(db, plots);
+  const cats = await categoryPrices(db, await plotSummaries(db));
   const c = site.contact, loc = site.location;
   const forSale = cats.filter((x) => x.available > 0);
   return {
@@ -70,7 +67,7 @@ export async function publicConfig(db) {
     formAccessKey: "",
     soldPlots: [], bookedPlots: [], statusSheetCsv: "",
     api: { plots: "/api/public/plots", version: "/api/public/version", site: "/api/public/site", places: "/api/public/places" },
-    statusRefreshSeconds: 20,
+    statusRefreshSeconds: 30,
     versions: await versions(db),
     content: {
       announcement: site.announcement,
@@ -86,16 +83,9 @@ export async function publicConfig(db) {
 
 export async function publicPlots(db) {
   const layout = JSON.parse(await getMeta(db, "layout"));
-  const plots = (await allPlots(db)).filter((p) => PUBLIC_STATUS.has(p.status)).map((p) => ({
-    no: p.no, also: p.also, type: p.type, block: p.block, w: p.w, d: p.d, area: p.area, facing: p.facing,
-    c: p.c, poly: p.poly, status: p.status, price: p.price, images: p.images, description: p.description, location: p.location
-  }));
-  const byBlock = {};
-  plots.forEach((p) => { if (p.block) (byBlock[p.block] = byBlock[p.block] || []).push(p.no); });
-  const blocks = (await db.all("SELECT id, label FROM blocks ORDER BY sort, id"))
-    .map((b) => ({ id: b.id, label: b.label, nos: byBlock[b.id] || [] }))
-    .filter((b) => b.nos.length);
-  return { source: layout.source, page: layout.page, ftPerPt: layout.ftPerPt, versions: await versions(db), plots, blocks, reserved: layout.reserved };
+  const [plots, blocks, ver] = await Promise.all([plotsJson(db, "public"), publicBlocksJson(db), versions(db)]);
+  const head = JSON.stringify({ source: layout.source, page: layout.page, ftPerPt: layout.ftPerPt, versions: ver, reserved: layout.reserved });
+  return new RawJson(head.slice(0, -1) + ',"plots":' + plots + ',"blocks":' + blocks + "}");
 }
 
 export async function handlePublic(ctx) {
@@ -104,7 +94,8 @@ export async function handlePublic(ctx) {
 
   if (p === "/api/public/site-config.js" && req.method === "GET") {
     const js = "window.SITE_CONFIG = Object.assign(window.SITE_CONFIG || {}, " + JSON.stringify(await publicConfig(db)).replace(/</g, "\\u003c") + ");\n";
-    res.writeHead(200, { "Content-Type": "text/javascript; charset=utf-8", "Cache-Control": "no-store" });
+    // Loaded by every page view. A few seconds at the edge spares the database; pages then poll for changes.
+    res.writeHead(200, { "Content-Type": "text/javascript; charset=utf-8", "Cache-Control": "public, max-age=0, s-maxage=10" });
     return res.end(js);
   }
   if (req.method === "GET" && VERSIONED[p]) {

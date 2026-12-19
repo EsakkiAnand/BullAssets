@@ -1,11 +1,10 @@
 /**
- * Thin async wrapper around the libSQL client (Turso in production, a local SQLite file in development).
+ * Thin async wrapper around the libSQL client, for the local SQLite file (Cloudflare uses sql-d1.js).
  *
  *   db.get(sql, ...args)   first row as a plain object, or null
  *   db.all(sql, ...args)   all rows as plain objects
  *   db.run(sql, ...args)   { changes, lastInsertRowid }
  *   db.batch([[sql, ...args], ...])   several writes in one atomic step
- *   db.tx(async (t) => ...)           an interactive transaction; t has get/all/run
  */
 import { createClient } from "@libsql/client";
 

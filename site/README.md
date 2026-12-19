@@ -79,8 +79,8 @@ npm start
 
 ## Deploying
 
-Deploy the whole repository to Vercel, with Turso for the database and Vercel Blob for photos.
-`vercel.json` holds the build and routing. Step-by-step setup is in `server/README.md`.
+Deploy the whole repository to Cloudflare Workers (free plan), with D1 for the database and Workers KV for photos.
+`wrangler.jsonc` holds the settings. Step-by-step setup is in `server/README.md`.
 
 After launch, submit `sitemap.xml` in Google Search Console and create a Google Business Profile for the sales office.
 
