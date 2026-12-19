@@ -886,6 +886,16 @@
     setTimeout(hideHint, 6000);
   }
 
+  /* ---------- 7. Bank loans: one swipeable row on small screens ---------- */
+  function initLenders() {
+    var row = $(".lender-grid");
+    if (!row) return;
+    function edge() { row.classList.toggle("at-end", row.scrollLeft + row.clientWidth >= row.scrollWidth - 4); }
+    row.addEventListener("scroll", edge, { passive: true });
+    window.addEventListener("resize", edge);
+    edge();
+  }
+
   /* ---------- 8. Enquiry and booking forms ---------- */
   function normalisePhone(v) {
     var digits = String(v).replace(/\D/g, "");
@@ -1573,6 +1583,7 @@
     initHeader();
     initReveal();
     initPlan();
+    initLenders();
     initForms();
     initFinder();
     injectSchema();

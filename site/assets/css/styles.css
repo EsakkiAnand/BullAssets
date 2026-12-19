@@ -836,13 +836,21 @@ a.hero-announce:hover { background: rgba(255,255,255,.2); }
 .lender img[src*="tatacapital"] { max-height: 52px; } /* this logo file has wide white margins */
 .loans-foot { display: flex; align-items: center; justify-content: space-between; gap: 1rem 2rem; flex-wrap: wrap; margin-top: 1.6rem; padding-top: 1.3rem; border-top: 1px solid var(--line); }
 .loans-foot p { margin: 0; font-size: .9rem; color: var(--muted); }
+.loans-swipe { display: none; margin: .7rem 0 0; text-align: center; font-size: .82rem; color: var(--muted); }
+/* Smaller screens: still one row; swipe sideways for the rest */
 @media (max-width: 1100px) {
-  .lender-grid { display: flex; flex-wrap: wrap; justify-content: center; }
-  .lender { flex: 0 0 calc((100% - 4 * .6rem) / 5); }
+  .lender-grid {
+    display: flex; gap: .6rem; overflow-x: auto; scroll-snap-type: x mandatory; scroll-padding-inline: 1px;
+    overscroll-behavior-x: contain; scrollbar-width: none; padding-bottom: 2px;
+    -webkit-mask-image: linear-gradient(90deg, #000 88%, transparent); mask-image: linear-gradient(90deg, #000 88%, transparent);
+  }
+  .lender-grid::-webkit-scrollbar { display: none; }
+  .lender-grid.at-end { -webkit-mask-image: none; mask-image: none; }
+  .lender { flex: 0 0 150px; scroll-snap-align: start; }
+  .loans-swipe { display: block; }
 }
 @media (max-width: 560px) {
-  .lender-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: .5rem; }
-  .lender { height: 60px; padding: .5rem .6rem; }
+  .lender { flex-basis: 40%; height: 64px; padding: .5rem .6rem; }
   .lender img { max-height: 28px; }
   .lender img[src*="tatacapital"] { max-height: 44px; }
   .loans-foot { flex-direction: column; align-items: stretch; text-align: center; }
