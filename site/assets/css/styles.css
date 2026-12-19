@@ -256,13 +256,13 @@ p { margin: 0 0 1em; }
 .plan-viewer:fullscreen .plan-stage { height: 100%; flex: 1; }
 .plan-actions { display: flex; flex-wrap: wrap; gap: .8rem; margin-top: 1.5rem; }
 
-/* ---------- EMI ---------- */
-.emi, .enquire, .location { display: grid; grid-template-columns: 1fr 1.05fr; gap: clamp(2rem, 6vw, 5rem); align-items: center; }
-@media (max-width: 900px) { .emi, .enquire, .location { grid-template-columns: 1fr; } }
+/* ---------- Bank loans, enquiry, location ---------- */
+.enquire, .location { display: grid; grid-template-columns: 1fr 1.05fr; gap: clamp(2rem, 6vw, 5rem); align-items: center; }
+@media (max-width: 900px) { .enquire, .location { grid-template-columns: 1fr; } }
 .ticks { list-style: none; padding: 0; margin: 1.5rem 0 0; display: grid; gap: .7rem; }
 .ticks li { position: relative; padding-left: 2rem; color: rgba(255, 255, 255, .88); }
 .ticks li::before { content: ""; position: absolute; left: 0; top: .2em; width: 1.25rem; height: 1.25rem; border-radius: 50%; background: var(--gold) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M6 12.5l4 4 8-9' fill='none' stroke='%23082a20' stroke-width='3' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") center/70% no-repeat; }
-.emi-card, .enquiry-form { background: var(--white); color: var(--ink); border-radius: var(--radius-lg); padding: clamp(1.5rem, 3vw, 2.4rem); box-shadow: var(--shadow-lg); }
+.enquiry-form { background: var(--white); color: var(--ink); border-radius: var(--radius-lg); padding: clamp(1.5rem, 3vw, 2.4rem); box-shadow: var(--shadow-lg); }
 .field { display: flex; flex-direction: column; gap: .4rem; margin-bottom: 1.1rem; }
 .field > span { font-weight: 600; font-size: .9rem; }
 .field.range > span { display: flex; justify-content: space-between; gap: 1rem; }
@@ -281,14 +281,6 @@ p { margin: 0 0 1em; }
 input[type="range"] { -webkit-appearance: none; appearance: none; width: 100%; height: 6px; border-radius: 6px; background: linear-gradient(to right, var(--green-700) var(--fill, 50%), var(--line) var(--fill, 50%)); cursor: pointer; }
 input[type="range"]::-webkit-slider-thumb { -webkit-appearance: none; width: 22px; height: 22px; border-radius: 50%; background: var(--white); border: 3px solid var(--green-700); box-shadow: var(--shadow); }
 input[type="range"]::-moz-range-thumb { width: 18px; height: 18px; border-radius: 50%; background: var(--white); border: 3px solid var(--green-700); }
-.emi-result { margin-top: 1.4rem; padding: 1.4rem; border-radius: var(--radius); background: var(--green-100); }
-.emi-result > div:first-child { display: flex; justify-content: space-between; align-items: baseline; gap: 1rem; flex-wrap: wrap; }
-.emi-result > div:first-child span { font-weight: 600; }
-.emi-result strong { font-family: var(--font-display); font-size: 2.2rem; color: var(--green-800); }
-.emi-split { display: grid; grid-template-columns: repeat(3, 1fr); gap: .75rem; margin-top: 1rem; border-top: 1px solid rgba(21, 50, 86, .15); padding-top: 1rem; }
-.emi-split p { margin: 0; font-size: .82rem; color: var(--muted) !important; }
-.emi-split b { display: block; font-size: 1rem; color: var(--ink); }
-@media (max-width: 480px) { .emi-split { grid-template-columns: 1fr; } }
 
 /* ---------- Location ---------- */
 .address-line { font-size: 1.1rem; color: var(--muted); }
@@ -830,7 +822,28 @@ a.hero-announce:hover { background: rgba(255,255,255,.2); }
 .nb-card.is-compact .nb-txt small em { background: none; padding: 0; }
 .nb-card { max-width: 214px; }
 
-/* Prices switched off in the admin panel: price-only parts (EMI estimator) are hidden. */
+/* Prices switched off in the admin panel: price-only parts are hidden. */
 .no-prices [data-price-only] { display: none !important; }
 .plot-card .price-request { font-size: 1.05rem; }
 .plot-card .price-request small { display: block; margin-top: .2rem; }
+
+/* Bank loans: one row of lender logos */
+#loans.section { padding: clamp(3.5rem, 6vw, 5rem) 0; }
+.loans-head { max-width: 860px; margin: 0 auto 2.2rem; text-align: center; }
+.lender-grid { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(9, minmax(0, 1fr)); gap: .6rem; }
+.lender { display: flex; align-items: center; justify-content: center; height: 72px; padding: .55rem .7rem; background: var(--white); border: 1px solid #cfd3d9; border-radius: 4px; }
+.lender img { display: block; max-width: 100%; max-height: 34px; width: auto; height: auto; object-fit: contain; }
+.lender img[src*="tatacapital"] { max-height: 52px; } /* this logo file has wide white margins */
+.loans-foot { display: flex; align-items: center; justify-content: space-between; gap: 1rem 2rem; flex-wrap: wrap; margin-top: 1.6rem; padding-top: 1.3rem; border-top: 1px solid var(--line); }
+.loans-foot p { margin: 0; font-size: .9rem; color: var(--muted); }
+@media (max-width: 1100px) {
+  .lender-grid { display: flex; flex-wrap: wrap; justify-content: center; }
+  .lender { flex: 0 0 calc((100% - 4 * .6rem) / 5); }
+}
+@media (max-width: 560px) {
+  .lender-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: .5rem; }
+  .lender { height: 60px; padding: .5rem .6rem; }
+  .lender img { max-height: 28px; }
+  .lender img[src*="tatacapital"] { max-height: 44px; }
+  .loans-foot { flex-direction: column; align-items: stretch; text-align: center; }
+}

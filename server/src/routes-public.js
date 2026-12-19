@@ -65,7 +65,6 @@ export async function publicConfig(db) {
     siteAddress: loc.siteAddress,
     mapQuery: BRAND.mapQuery,
     mapCoordinates: loc.lat != null && loc.lng != null ? { lat: loc.lat, lng: loc.lng } : null,
-    emi: site.emi,
     plots: cats,
     showPrices: prices,
     minPrice: prices ? (forSale.length ? forSale : cats).reduce((m, x) => Math.min(m, x.price), Infinity) : null,

@@ -31,8 +31,8 @@ export async function render(view) {
       <section class="card"><div class="card-body switch-row">
         <div><h2>Show prices on the website</h2>
           <p class="muted">${showPrices
-            ? "On: visitors see the price of every plot and plot type, and the EMI estimator."
-            : "Off: the website shows “Price on request” instead of prices and hides the EMI estimator. No price is sent to visitors at all. The prices below are kept."}</p></div>
+            ? "On: visitors see the price of every plot and plot type."
+            : "Off: the website shows “Price on request” instead of prices. No price is sent to visitors at all. The prices below are kept."}</p></div>
         <label class="switch"><input type="checkbox" role="switch" data-show-prices ${showPrices ? "checked" : ""} ${can("prices.write") ? "" : "disabled"} aria-label="Show prices on the website"><span aria-hidden="true"></span></label>
       </div></section>
       <section class="card"><div class="card-head"><div><h2>Category prices</h2><p>Apply to every plot in the category that doesn't have its own price.</p></div></div>

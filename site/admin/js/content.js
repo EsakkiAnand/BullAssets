@@ -11,7 +11,6 @@ const SECTIONS = [
   ["gallery", "Gallery"],
   ["featuredPlots", "Featured plots"],
   ["categories", "Plot categories"],
-  ["emi", "EMI calculator"],
   ["seo", "Search engines"]
 ];
 
@@ -90,7 +89,6 @@ export async function render(view, { params }) {
     gallery: "Photos of the site. The gallery section and its menu link appear when there is at least one photo.",
     featuredPlots: "Plots promoted in the Plots & prices section, with their photo, size, price and live status.",
     categories: "The name, colour and description of each plot category. Prices are on the Pricing page.",
-    emi: "Starting values for the EMI estimator.",
     seo: "The description search engines and link previews show for the website."
   };
 
@@ -136,10 +134,6 @@ export async function render(view, { params }) {
     categories: () => `${plotsData.categories.map((c) => `<div class="repeat-row" data-cat="${c.id}" style="grid-template-columns:1fr;margin-bottom:.7rem">
         <div class="grid-2">${field("name", "Name", c.name, { req: true, max: 40 })}<label class="field"><span>Colour on the plan legend</span><input name="color" type="color" value="${esc(c.color)}" style="height:38px;padding:.2rem"><small class="err"></small></label></div>
         ${field("blurb", "Description", c.blurb, { area: true, max: 300, rows: 2 })}<p class="small muted" style="margin-top:-.5rem">Price: ${c.pricing === "sqft" ? "₹" + c.rate_sqft + " per sq ft" : lakhs(c.base_price) + " per plot"} · <a href="#/pricing">Change on the Pricing page</a></p></div>`).join("")}${saveRow()}`,
-    emi: () => {
-      const m = site.emi;
-      return `<div class="grid-3">${field("interestRate", "Interest rate (% a year)", m.interestRate, { mode: "decimal", hint: "6 to 16" })}${field("tenureYears", "Tenure (years)", m.tenureYears, { mode: "numeric", hint: "1 to 20" })}${field("downPaymentPercent", "Down payment (%)", m.downPaymentPercent, { mode: "numeric", hint: "0 to 90" })}</div>${saveRow()}`;
-    },
     seo: () => `${field("description", "Search description", site.seo.description, { area: true, max: 300, hint: "50 to 300 characters. Shown under the site's name in Google and in link previews on WhatsApp." })}${saveRow()}`
   };
 
@@ -264,7 +258,6 @@ export async function render(view, { params }) {
     }),
     gallery: (f) => ({ items: $$("[data-images] .img-tile", f).map((t) => ({ url: t.dataset.url, caption: ($("[name=caption]", t) || {}).value || "" })) }),
     featuredPlots: (f) => ({ nos: $$("#feat [data-no]", f).map((c) => Number(c.dataset.no)) }),
-    emi: (f) => ({ interestRate: val(f, "interestRate"), tenureYears: val(f, "tenureYears"), downPaymentPercent: val(f, "downPaymentPercent") }),
     seo: (f) => ({ description: val(f, "description") })
   };
 

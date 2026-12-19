@@ -233,8 +233,9 @@
       areaServed: "Tirunelveli",
       address: {
         "@type": "PostalAddress",
-        streetAddress: "U-Narasinganallur, Narasinganallur Village",
+        streetAddress: "Ward 19, Kai Venai Street, Narasinganallur Pettai",
         addressLocality: "Tirunelveli",
+        postalCode: "627004",
         addressRegion: "Tamil Nadu",
         addressCountry: "IN"
       },
@@ -378,12 +379,6 @@
       $$("option:not([value=''])", enq).forEach(function (o) { o.remove(); });
       enq.insertAdjacentHTML("beforeend", opts);
       enq.value = keep;
-    }
-    var emi = $("#emi-plot");
-    if (emi) {
-      var keepEmi = emi.value;
-      emi.innerHTML = opts + '<option value="custom">Custom amount</option>';
-      if (keepEmi) emi.value = keepEmi;
     }
     if (again) return;
 
@@ -889,55 +884,6 @@
     window.addEventListener("resize", function () { clearTimeout(rt); rt = setTimeout(function () { if (mode === "2d") reset(false); else if (mode === "sat" && apiSat) apiSat.resize(); }, 120); });
     reset(false);
     setTimeout(hideHint, 6000);
-  }
-
-  /* ---------- 7. EMI estimator ---------- */
-  function initEmi() {
-    var form = $("#emi-form");
-    if (!form) return;
-    var el = {
-      plot: $("#emi-plot"), price: $("#emi-price"), dp: $("#emi-dp"), rate: $("#emi-rate"), tenure: $("#emi-tenure"),
-      dpOut: $("#emi-dp-out"), rateOut: $("#emi-rate-out"), tenureOut: $("#emi-tenure-out"),
-      value: $("#emi-value"), loan: $("#emi-loan"), interest: $("#emi-interest"), down: $("#emi-down")
-    };
-    var d = C.emi || {};
-    var start = plotById("signature") || plots[0];
-    el.plot.value = start ? start.id : "custom";
-    el.price.value = start && start.price ? start.price : 600000;
-    el.dp.value = d.downPaymentPercent != null ? d.downPaymentPercent : 20;
-    el.rate.value = d.interestRate || 9.5;
-    el.tenure.value = d.tenureYears || 10;
-
-    function fill(r) { var pct = ((r.value - r.min) / (r.max - r.min)) * 100; r.style.setProperty("--fill", pct + "%"); }
-    function calc() {
-      var price = Math.max(0, Number(el.price.value) || 0);
-      var dpPct = Number(el.dp.value), rate = Number(el.rate.value), yrs = Number(el.tenure.value);
-      var down = price * dpPct / 100, loan = price - down;
-      var r = rate / 1200, n = yrs * 12;
-      var emi = loan > 0 ? (r === 0 ? loan / n : loan * r * Math.pow(1 + r, n) / (Math.pow(1 + r, n) - 1)) : 0;
-      el.dpOut.textContent = dpPct + "%";
-      el.rateOut.textContent = rate.toFixed(2).replace(/\.?0+$/, "") + "% p.a.";
-      el.tenureOut.textContent = yrs + (yrs === 1 ? " year" : " years");
-      el.value.textContent = inr.format(Math.round(emi));
-      el.loan.textContent = inr.format(Math.round(loan));
-      el.interest.textContent = inr.format(Math.round(emi * n - loan));
-      el.down.textContent = inr.format(Math.round(down));
-      [el.dp, el.rate, el.tenure].forEach(fill);
-    }
-    el.plot.addEventListener("change", function () {
-      var p = plotById(el.plot.value);
-      if (p) el.price.value = p.price;
-      else el.price.focus();
-      calc();
-    });
-    el.price.addEventListener("input", function () {
-      var p = plotById(el.plot.value);
-      if (p && Number(el.price.value) !== p.price) el.plot.value = "custom";
-      calc();
-    });
-    [el.dp, el.rate, el.tenure].forEach(function (i) { i.addEventListener("input", calc); });
-    form.addEventListener("submit", function (e) { e.preventDefault(); });
-    calc();
   }
 
   /* ---------- 8. Enquiry and booking forms ---------- */
@@ -1627,7 +1573,6 @@
     initHeader();
     initReveal();
     initPlan();
-    initEmi();
     initForms();
     initFinder();
     injectSchema();

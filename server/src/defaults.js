@@ -36,7 +36,7 @@ export const DEFAULT_SITE = {
   announcement: { enabled: false, text: "", link: "" },
   hero: {
     eyebrow: "Residential house sites · Tirunelveli",
-    title: "Your own plot in *Narasinganallur*, Tirunelveli.",
+    title: "Your own plot in *Tirunelveli*.",
     lead: "Nellai Emirates, by The Bull Assets, is a planned layout of house sites inside Tirunelveli Corporation limits, with wide layout roads, two parks and five plot types to suit every budget.",
     images: [],
     stats: [
@@ -60,7 +60,7 @@ export const DEFAULT_SITE = {
   ],
   location: {
     heading: "In U-Narasinganallur, Tirunelveli",
-    siteAddress: "U-Narasinganallur, Narasinganallur Village, Tirunelveli Taluk, Tirunelveli Corporation, Tamil Nadu",
+    siteAddress: "Ward 19, Kai Venai Street, Narasinganallur Pettai, Tamil Nadu 627004",
     lat: 8.7114772,
     lng: 77.656405,
     facts: [
@@ -73,7 +73,6 @@ export const DEFAULT_SITE = {
   },
   gallery: [],
   featuredPlots: [],
-  emi: { interestRate: 9.5, tenureYears: 10, downPaymentPercent: 20 },
   // Off: the website shows no prices at all ("Price on request"), and the server doesn't send them.
   pricing: { showPrices: true },
   seo: {

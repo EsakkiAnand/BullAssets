@@ -238,12 +238,6 @@ async function validateSection(section, b, db) {
       for (const n of nos) if (!await db.get("SELECT 1 FROM plots WHERE no = ?", n)) throw bad(`Plot ${n} doesn't exist.`, { nos: `Plot ${n} doesn't exist.` });
       return nos;
     }
-    case "emi":
-      return {
-        interestRate: v.num(b.interestRate, "interestRate", { min: 6, max: 16, required: true }),
-        tenureYears: v.num(b.tenureYears, "tenureYears", { min: 1, max: 20, integer: true, required: true }),
-        downPaymentPercent: v.num(b.downPaymentPercent, "downPaymentPercent", { min: 0, max: 90, integer: true, required: true })
-      };
     case "seo":
       return { description: t(b.description, "description", { min: 50, max: 300 }) };
     case "pricing":
@@ -255,7 +249,7 @@ async function validateSection(section, b, db) {
 }
 const SECTION_NAMES = {
   contact: "Contact information", announcement: "Announcement banner", hero: "Homepage banner", project: "Project description",
-  amenities: "Amenities", location: "Location details", gallery: "Gallery", featuredPlots: "Featured plots", emi: "EMI defaults", seo: "Search description",
+  amenities: "Amenities", location: "Location details", gallery: "Gallery", featuredPlots: "Featured plots", seo: "Search description",
   pricing: "Price display"
 };
 

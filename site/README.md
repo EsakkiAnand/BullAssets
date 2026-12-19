@@ -33,7 +33,7 @@ It uses plain HTML, CSS and JavaScript, with no build step and no server code, s
   **Ask on WhatsApp** (a message naming the plot, with a link back to it). Sold plots suggest similar available ones.
   Visitors can filter by status (all, available, reserved, sold), plot type and size, search by plot number, and browse plots
   block by block. Each plot has its own link: `/?plot=240`.
-- **EMI estimator**: plot price, down payment, interest rate and tenure.
+- **Bank loans**: up to 70%–80% bank loan, with the 9 lenders shown as logo cards.
 - **Location**: site address, block and ward, survey numbers, an embedded Google Map and a directions link.
 - **How to buy, FAQ, and an enquiry form** that books a site visit.
 - **Privacy policy**, a 404 page, SEO metadata, structured data (RealEstateAgent, offers, FAQ), a sitemap,

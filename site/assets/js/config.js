@@ -27,7 +27,6 @@ window.SITE_CONFIG = {
   // Fallbacks used only if the server can't be reached.
   mapQuery: "Narasinganallur, Tirunelveli, Tamil Nadu",
   mapCoordinates: { lat: 8.7114772, lng: 77.656405 },
-  emi: { interestRate: 9.5, tenureYears: 10, downPaymentPercent: 20 },
   plots: [],
 
   // How often (seconds) the page re-checks plot status if live updates are blocked by the network.
