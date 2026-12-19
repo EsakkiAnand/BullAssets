@@ -310,23 +310,37 @@ export function loadPlots(force) {
 }
 export function invalidatePlots() { plotsPromise = null; }
 
-/* ---------- Live events from the server ---------- */
+/* ---------- Live updates (the panel polls the server for version numbers) ---------- */
 
 export const bus = new EventTarget();
+const POLL_MS = 8000;
+/** Polls /api/admin/version and announces "plots", "site" and "enquiry" changes on the bus. */
 export function connectEvents() {
-  if (!("EventSource" in window)) return;
-  const es = new EventSource("/api/admin/events");
+  let known = null;
+  let timer = null;
   const set = (on) => $$(".live-dot").forEach((d) => { d.classList.toggle("is-on", on); d.title = on ? "Live: changes by other admins appear automatically" : "Reconnecting…"; });
-  es.addEventListener("open", () => set(true));
-  es.addEventListener("error", () => set(false));
-  for (const ev of ["plots", "site", "enquiry"]) {
-    es.addEventListener(ev, (e) => {
-      if (ev === "plots") invalidatePlots();
-      let data = {};
-      try { data = JSON.parse(e.data); } catch { /* keep {} */ }
-      bus.dispatchEvent(new CustomEvent(ev, { detail: data }));
-    });
+  const emit = (ev, detail) => bus.dispatchEvent(new CustomEvent(ev, { detail }));
+  async function check() {
+    clearTimeout(timer);
+    try {
+      const r = await fetch("/api/admin/version", { cache: "no-store", credentials: "same-origin" });
+      if (r.status === 401) return location.replace("/admin/login");
+      if (!r.ok) throw new Error(String(r.status));
+      const v = await r.json();
+      set(true);
+      if (known) {
+        if (v.plots !== known.plots) { invalidatePlots(); emit("plots", { v: v.plots, geometry: v.geom !== known.geom }); }
+        if (v.site !== known.site) emit("site", { v: v.site });
+        if (v.enquiry > known.enquiry) emit("enquiry", { id: v.enquiry });
+      }
+      known = v;
+    } catch {
+      set(false);
+    }
+    if (!document.hidden) timer = setTimeout(check, POLL_MS);
   }
+  document.addEventListener("visibilitychange", () => { if (!document.hidden) check(); });
+  check();
 }
 
 /** Debounce helper for search boxes. */

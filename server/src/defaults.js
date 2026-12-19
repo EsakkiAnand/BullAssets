@@ -4,6 +4,13 @@
  * The values reproduce what the website showed before the admin panel existed.
  */
 
+/** The company and project names, used by the server wherever they appear. */
+export const BRAND = {
+  company: "The Bull Assets",
+  project: "Nellai Emirates",
+  mapQuery: "Narasinganallur, Tirunelveli, Tamil Nadu"
+};
+
 export const DEFAULT_CATEGORIES = [
   { id: "commercial", name: "Commercial Plot", color: "#e0d7bc", base_price: 700000,
     blurb: "Facing the existing road on the eastern edge of the layout. Suited to shops, clinics and services." },

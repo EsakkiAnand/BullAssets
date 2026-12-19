@@ -259,11 +259,49 @@ function initLeaflet(L, opts, T) {
   const popup = L.popup({ className: "sat-popup", maxWidth: 280, autoPanPaddingTopLeft: [24, 70], autoPanPaddingBottomRight: [24, 24], closeButton: true });
   popup.on("remove", () => opts.onPopupClose && opts.onPopupClose());
 
-  const home = () => {
+  let homePad = { top: 16, right: 16, bottom: 16, left: 16 };
+  const home = (animate) => {
     const ll = geo.outline.map((c) => [c[1], c[0]]);
-    map.fitBounds(L.latLngBounds(ll), { padding: [16, 16], animate: false });
+    const o = { paddingTopLeft: [homePad.left, homePad.top], paddingBottomRight: [homePad.right, homePad.bottom] };
+    if (animate) map.flyToBounds(L.latLngBounds(ll), { ...o, duration: 0.8 });
+    else map.fitBounds(L.latLngBounds(ll), { ...o, animate: false });
   };
   home();
+
+  // Routes (Nearby places): their own panes above the plots, never clickable, so plot clicks still work.
+  map.createPane("route").style.zIndex = 450;
+  map.createPane("routeMarkers").style.zIndex = 620;
+  map.getPane("route").style.pointerEvents = "none";
+  map.getPane("routeMarkers").style.pointerEvents = "none";
+  let routeLayer = null;
+  function clearRoute() { if (routeLayer) { map.removeLayer(routeLayer); routeLayer = null; } }
+  function showRoute(o) {
+    clearRoute();
+    const g = L.layerGroup();
+    const ll = (o.coords || []).map((c) => [c[1], c[0]]);
+    if (ll.length > 1) {
+      L.polyline(ll, { pane: "route", interactive: false, color: o.casing || "#0b3a8c", weight: 10, opacity: 0.55, lineCap: "round", lineJoin: "round", className: "route-casing" }).addTo(g);
+      L.polyline(ll, { pane: "route", interactive: false, color: o.color || "#1a73e8", weight: 6, opacity: 1, lineCap: "round", lineJoin: "round", dashArray: o.dashed ? "1 11" : null, className: "route-line" + (o.dashed ? " is-dashed" : "") }).addTo(g);
+    }
+    const pin = (at, html, cls) => L.marker([at.lat, at.lng], { pane: "routeMarkers", interactive: false, keyboard: false, icon: L.divIcon({ className: "route-pin " + cls, html, iconSize: null }) }).addTo(g);
+    if (o.from) pin(o.from, o.fromHtml || "", "is-origin");
+    if (o.to) pin(o.to, o.toHtml || "", "is-dest");
+    g.addTo(map);
+    routeLayer = g;
+    // Draw the line on, like a navigation app (solid lines only).
+    if (!o.dashed) {
+      const path = map.getPane("route").querySelector("path.route-line");
+      if (path && path.getTotalLength) {
+        const len = path.getTotalLength();
+        path.style.strokeDasharray = len + " " + len;
+        path.style.strokeDashoffset = String(len);
+        path.getBoundingClientRect();
+        path.style.transition = "stroke-dashoffset .9s cubic-bezier(.4,0,.2,1)";
+        path.style.strokeDashoffset = "0";
+        setTimeout(() => { path.style.transition = ""; path.style.strokeDasharray = ""; path.style.strokeDashoffset = ""; }, 1000);
+      }
+    }
+  }
 
   // Text badges ("SOLD") at plot centres, shown once zoomed in far enough to read them.
   const badgeGroup = L.layerGroup().addTo(map);
@@ -311,6 +349,19 @@ function initLeaflet(L, opts, T) {
     zoom(k) { map.setZoom(map.getZoom() + (k > 1 ? 1 : -1)); },
     home,
     resize() { map.invalidateSize(); place(); },
+    setHomePadding(p) { homePad = { ...homePad, ...p }; },
+    project(ll) { const q = map.latLngToContainerPoint([ll.lat, ll.lng]); return [q.x, q.y]; },
+    size() { const q = map.getSize(); return [q.x, q.y]; },
+    onView(fn) {
+      map.on("move zoom resize viewreset", () => fn("move"));
+      map.on("zoomanim", () => fn("anim"));
+    },
+    showRoute,
+    clearRoute,
+    fitLngLats(list, pad) {
+      const b = L.latLngBounds(list.map((q) => [q.lat, q.lng]));
+      map.flyToBounds(b, { paddingTopLeft: [pad.left, pad.top], paddingBottomRight: [pad.right, pad.bottom], maxZoom: 18, duration: 0.9 });
+    },
     // Calibration helpers
     addMarker(ll, o) {
       const m = L.marker([ll[1], ll[0]], { draggable: true, title: o.title || "" }).addTo(map);
@@ -411,12 +462,44 @@ function initGoogle(gm, opts, T) {
   const info = new gm.InfoWindow({ maxWidth: 280 });
   info.addListener("closeclick", () => opts.onPopupClose && opts.onPopupClose());
 
+  let homePad = { top: 16, right: 16, bottom: 16, left: 16 };
   const home = () => {
     const b = new gm.LatLngBounds();
     geo.outline.forEach((c) => b.extend({ lat: c[1], lng: c[0] }));
-    map.fitBounds(b, 16);
+    map.fitBounds(b, homePad);
   };
   home();
+
+  // Screen positions for the Nearby places cards.
+  class ProjOverlay extends gm.OverlayView { onAdd() {} draw() {} onRemove() {} }
+  const proj = new ProjOverlay();
+  proj.setMap(map);
+
+  // HTML markers for the route's start and end.
+  class HtmlMarker extends gm.OverlayView {
+    constructor(at, html, cls) { super(); this.at = new gm.LatLng(at.lat, at.lng); this.div = document.createElement("div"); this.div.className = "route-pin " + cls; this.div.innerHTML = html; }
+    onAdd() { this.getPanes().floatPane.appendChild(this.div); }
+    draw() { const p = this.getProjection().fromLatLngToDivPixel(this.at); this.div.style.position = "absolute"; this.div.style.left = p.x + "px"; this.div.style.top = p.y + "px"; }
+    onRemove() { this.div.remove(); }
+  }
+  let routeParts = [];
+  function clearRoute() { routeParts.forEach((x) => x.setMap(null)); routeParts = []; }
+  function showRoute(o) {
+    clearRoute();
+    const path = (o.coords || []).map((c) => ({ lat: c[1], lng: c[0] }));
+    if (path.length > 1) {
+      routeParts.push(new gm.Polyline({ path, map, clickable: false, strokeColor: o.casing || "#0b3a8c", strokeOpacity: 0.55, strokeWeight: 10, zIndex: 8 }));
+      routeParts.push(o.dashed
+        ? new gm.Polyline({ path, map, clickable: false, strokeOpacity: 0, zIndex: 9, icons: [{ icon: { path: gm.SymbolPath.CIRCLE, fillColor: o.color || "#1a73e8", fillOpacity: 1, strokeOpacity: 0, scale: 3 }, offset: "0", repeat: "12px" }] })
+        : new gm.Polyline({ path, map, clickable: false, strokeColor: o.color || "#1a73e8", strokeOpacity: 1, strokeWeight: 6, zIndex: 9 }));
+    }
+    for (const [at, html, cls] of [[o.from, o.fromHtml, "is-origin"], [o.to, o.toHtml, "is-dest"]]) {
+      if (!at) continue;
+      const m = new HtmlMarker(at, html || "", cls);
+      m.setMap(map);
+      routeParts.push(m);
+    }
+  }
 
   class BadgeOverlay extends gm.OverlayView {
     constructor() { super(); this.items = []; this.box = document.createElement("div"); this.box.className = "sat-badges"; }
@@ -480,6 +563,23 @@ function initGoogle(gm, opts, T) {
     zoom(k) { map.setZoom(map.getZoom() + (k > 1 ? 1 : -1)); },
     home,
     resize() { gm.event.trigger(map, "resize"); plan.draw(); },
+    setHomePadding(p) { homePad = { ...homePad, ...p }; },
+    project(ll) {
+      const pr = proj.getProjection();
+      if (!pr) return [NaN, NaN];
+      const q = pr.fromLatLngToContainerPixel(new gm.LatLng(ll.lat, ll.lng));
+      return [q.x, q.y];
+    },
+    size() { return [el.clientWidth, el.clientHeight]; },
+    onView(fn) { map.addListener("bounds_changed", () => fn("move")); },
+    showRoute,
+    clearRoute,
+    fitLngLats(list, pad) {
+      const b = new gm.LatLngBounds();
+      list.forEach((q) => b.extend(q));
+      map.fitBounds(b, pad);
+      gm.event.addListenerOnce(map, "idle", () => { if (map.getZoom() > 18) map.setZoom(18); });
+    },
     addMarker(ll, o) {
       const m = new gm.Marker({ position: { lat: ll[1], lng: ll[0] }, map, draggable: true, title: o.title || "", label: o.label ? { text: String(o.label), color: "#fff", fontWeight: "700" } : undefined });
       m.addListener("drag", () => { const q = m.getPosition(); o.onMove([q.lng(), q.lat()]); });
@@ -554,6 +654,16 @@ function wrap(E, opts) {
     zoom: E.zoom,
     reset() { E.closePopup(); E.home(); },
     resize: E.resize,
+    /* Nearby places and routes (see nearby.js). Positions are {lat, lng}. */
+    home: (animate) => E.home(animate),
+    setHomePadding: E.setHomePadding,
+    project: E.project,
+    size: E.size,
+    onView: E.onView,
+    showRoute: E.showRoute,
+    clearRoute: E.clearRoute,
+    fitLngLats: E.fitLngLats,
+    layoutLngLats() { return opts.geo.outline.map((c) => ({ lat: c[1], lng: c[0] })); },
     addMarker: E.addMarker,
     onClick: E.onClick,
     refreshTransform(T2) { E.refreshTransform(T2); if (lastPaint) paint(lastPaint); },

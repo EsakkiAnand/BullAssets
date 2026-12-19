@@ -3,6 +3,7 @@
  * database. Each throws HttpError(400) naming the field, which the admin panel shows next to it.
  */
 import { HttpError } from "./http.js";
+import { BLOB_URL } from "./storage.js";
 
 function fail(field, msg) {
   throw new HttpError(400, msg, { fields: { [field]: msg } });
@@ -83,7 +84,7 @@ export function link(v, field, { required = false } = {}) {
 /** An image the admin uploaded: must be one of ours under /uploads/. */
 export function uploadUrl(v, field) {
   const s = text(v, field, { max: 200, required: true });
-  if (!/^\/uploads\/[a-z0-9-]+\.(webp|jpg|png)$/.test(s)) fail(field, "Choose an uploaded image.");
+  if (!/^\/uploads\/[a-z0-9-]+\.(webp|jpg|png)$/.test(s) && !BLOB_URL.test(s)) fail(field, "Choose an uploaded image.");
   return s;
 }
 

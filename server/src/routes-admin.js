@@ -2,18 +2,17 @@
  * Admin API. Every route except /login needs a valid session; every change needs the session's
  * CSRF token and the right permission for the admin's role. Every change is written to the activity log.
  */
-import fs from "node:fs";
-import path from "node:path";
-import crypto from "node:crypto";
 import {
   allPlots, getPlot, categories, getMeta, setMeta, getSite, logActivity, bumpPlots, priceOf, STATUSES
 } from "./db.js";
-import { sendJson, readBody, HttpError, cookie, sseConnect, bad } from "./http.js";
+import { sendJson, readBody, HttpError, cookie, bad } from "./http.js";
+import { saveUpload, removeUpload as deleteUpload } from "./storage.js";
 import * as auth from "./auth.js";
 import * as v from "./validate.js";
 import { AMENITY_ICONS } from "./defaults.js";
+import { handlePlacesAdmin } from "./places.js";
 
-const loginIpLimit = auth.rateLimiter(20, 15 * 60 * 1000);
+const loginIpLimit = auth.rateLimiter("login", 20, 15 * 60 * 1000);
 const STATUS_LABEL = { available: "Available", reserved: "Reserved", sold: "Sold", hidden: "Hidden" };
 const ENQ_STATUS = ["new", "contacted", "negotiating", "closed"];
 const lakhs = (n) => (n == null ? "–" : "₹" + (n / 100000).toFixed(2).replace(/\.?0+$/, "") + " L");
@@ -42,35 +41,30 @@ function polyAreaSqft(poly, ftPerPt) {
   }
   return Math.round((Math.abs(s) / 2) * ftPerPt * ftPerPt);
 }
-function layout(db) { return JSON.parse(getMeta(db, "layout")); }
+async function layout(db) { return JSON.parse(await getMeta(db, "layout")); }
 
 /** Is this plot number (or one of its extra numbers) already used by another plot? */
-function numberTaken(db, n, exceptNo) {
-  return db.prepare("SELECT no FROM plots WHERE (no = ? OR EXISTS (SELECT 1 FROM json_each(plots.also) WHERE value = ?)) AND no != ?")
-    .get(n, n, exceptNo ?? -1);
+async function numberTaken(db, n, exceptNo) {
+  return await db.get("SELECT no FROM plots WHERE (no = ? OR EXISTS (SELECT 1 FROM json_each(plots.also) WHERE value = ?)) AND no != ?", n, n, exceptNo ?? -1);
 }
 
 /* ---------- Image uploads (sent as data URLs, resized in the browser first) ---------- */
 
-function saveImage(ctx, dataUrl) {
+async function saveImage(ctx, dataUrl) {
   if (typeof dataUrl !== "string") throw bad("Choose an image.");
   const m = /^data:image\/(webp|jpeg|png);base64,([A-Za-z0-9+/=]+)$/.exec(dataUrl);
   if (!m) throw bad("Use a JPEG, PNG or WebP image.");
   const buf = Buffer.from(m[2], "base64");
-  if (buf.length > 5 * 1024 * 1024) throw bad("The image is larger than 5 MB.");
+  if (buf.length > 3 * 1024 * 1024) throw bad("The image is larger than 3 MB.");
   const isJpeg = buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff;
   const isPng = buf.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]));
   const isWebp = buf.subarray(0, 4).toString("latin1") === "RIFF" && buf.subarray(8, 12).toString("latin1") === "WEBP";
   const ext = isWebp ? "webp" : isJpeg ? "jpg" : isPng ? "png" : null;
   if (!ext) throw bad("That file isn't a valid image.");
-  const name = crypto.randomBytes(12).toString("hex") + "." + ext;
-  fs.mkdirSync(ctx.config.uploadsDir, { recursive: true });
-  fs.writeFileSync(path.join(ctx.config.uploadsDir, name), buf);
-  return "/uploads/" + name;
+  return saveUpload(buf, ext, ctx.config.uploadsDir);
 }
-function removeUpload(ctx, url) {
-  const m = /^\/uploads\/([a-z0-9]+\.(webp|jpg|png))$/.exec(url || "");
-  if (m) fs.rm(path.join(ctx.config.uploadsDir, m[1]), { force: true }, () => {});
+async function removeUpload(ctx, url) {
+  await deleteUpload(url, ctx.config.uploadsDir);
 }
 
 /* ---------- Plot changes ---------- */
@@ -82,10 +76,10 @@ const PLOT_FIELDS = {
   geometry: ["poly"]
 };
 
-function readPlotInput(db, b, current, page) {
+async function readPlotInput(db, b, current, page) {
   const out = {};
-  const cats = categories(db).map((c) => c.id);
-  const blocks = db.prepare("SELECT id FROM blocks").all().map((r) => r.id);
+  const cats = (await categories(db)).map((c) => c.id);
+  const blocks = (await db.all("SELECT id FROM blocks")).map((r) => r.id);
   if ("type" in b) out.type = v.oneOf(b.type, "type", cats);
   if ("block" in b) out.block = b.block ? v.oneOf(b.block, "block", blocks) : null;
   if ("w" in b) out.w = v.num(b.w, "w", { min: 1, max: 1000 });
@@ -126,9 +120,9 @@ function permsForChange(ctx, changes) {
   }
 }
 
-function applyPlotUpdate(ctx, no, changes) {
+async function applyPlotUpdate(ctx, no, changes) {
   const { db } = ctx;
-  const before = getPlot(db, no);
+  const before = await getPlot(db, no);
   if (!before) throw new HttpError(404, `Plot ${no} doesn't exist.`);
   const now = Date.now();
   const set = {};
@@ -148,61 +142,55 @@ function applyPlotUpdate(ctx, no, changes) {
     }
   }
   if (changes.new_no && changes.new_no !== no) {
-    if (numberTaken(db, changes.new_no, no)) throw bad(`Plot number ${changes.new_no} is already used.`, { new_no: "Already used." });
+    if (await numberTaken(db, changes.new_no, no)) throw bad(`Plot number ${changes.new_no} is already used.`, { new_no: "Already used." });
     set.no = changes.new_no;
   }
   if ("also" in changes) {
     for (const n of changes.also) {
-      if (n === (set.no || no) || numberTaken(db, n, no)) throw bad(`Plot number ${n} is already used.`, { also: `${n} is already used.` });
+      if (n === (set.no || no) || await numberTaken(db, n, no)) throw bad(`Plot number ${n} is already used.`, { also: `${n} is already used.` });
     }
   }
   set.updated_at = now;
   const keys = Object.keys(set);
-  db.exec("BEGIN");
-  try {
-    db.prepare(`UPDATE plots SET ${keys.map((k) => k + " = ?").join(", ")} WHERE no = ?`).run(...keys.map((k) => set[k]), no);
-    if (set.no) db.prepare("UPDATE enquiries SET plot_no = ? WHERE plot_no = ?").run(set.no, no);
-    db.exec("COMMIT");
-  } catch (e) {
-    db.exec("ROLLBACK");
-    throw e;
-  }
-  const after = getPlot(db, set.no || no);
-  logPlotChanges(ctx, before, after, changes);
+  const writes = [[`UPDATE plots SET ${keys.map((k) => k + " = ?").join(", ")} WHERE no = ?`, ...keys.map((k) => set[k]), no]];
+  if (set.no) writes.push(["UPDATE enquiries SET plot_no = ? WHERE plot_no = ?", set.no, no]);
+  await db.batch(writes);
+  const after = await getPlot(db, set.no || no);
+  await logPlotChanges(ctx, before, after, changes);
   const geometry = "poly" in changes || "new_no" in changes || "also" in changes || "type" in changes || "block" in changes ||
     ("status" in changes && (before.status === "hidden") !== (after.status === "hidden"));
-  ctx.plotsChanged(geometry);
+  await ctx.plotsChanged(geometry);
   return after;
 }
 
-function logPlotChanges(ctx, before, after, changes) {
+async function logPlotChanges(ctx, before, after, changes) {
   const { db, admin } = ctx;
   const id = after.no;
   const o = { entity: "plot", entityId: id };
-  if (after.no !== before.no) logActivity(db, admin, "plot.renumber", `Plot ${before.no} renumbered to ${after.no}`, { ...o, details: { from: before.no, to: after.no } });
+  if (after.no !== before.no) await logActivity(db, admin, "plot.renumber", `Plot ${before.no} renumbered to ${after.no}`, { ...o, details: { from: before.no, to: after.no } });
   if (before.status !== after.status) {
     const action = after.status === "sold" ? "plot.sold" : "plot.status";
-    logActivity(db, admin, action, `Plot ${id} marked as ${STATUS_LABEL[after.status]}` + (after.status === "sold" ? ` (sale price ${lakhs(after.sold_price)})` : ""),
+    await logActivity(db, admin, action, `Plot ${id} marked as ${STATUS_LABEL[after.status]}` + (after.status === "sold" ? ` (sale price ${lakhs(after.sold_price)})` : ""),
       { ...o, details: { from: before.status, to: after.status, sold_price: after.sold_price } });
   } else if (after.status === "sold" && before.sold_price !== after.sold_price) {
-    logActivity(db, admin, "plot.update", `Sale price of Plot ${id} set to ${lakhs(after.sold_price)}`, { ...o, details: { from: before.sold_price, to: after.sold_price } });
+    await logActivity(db, admin, "plot.update", `Sale price of Plot ${id} set to ${lakhs(after.sold_price)}`, { ...o, details: { from: before.sold_price, to: after.sold_price } });
   }
   if (before.price !== after.price) {
-    logActivity(db, admin, "plot.price", `Price of Plot ${id} changed from ${lakhs(before.price)} to ${lakhs(after.price)}`,
+    await logActivity(db, admin, "plot.price", `Price of Plot ${id} changed from ${lakhs(before.price)} to ${lakhs(after.price)}`,
       { ...o, details: { from: before.price, to: after.price, mode: after.price_mode, rate_sqft: after.rate_sqft } });
   }
-  if ("poly" in changes) logActivity(db, admin, "plot.geometry", `Outline of Plot ${id} edited on the map`, o);
+  if ("poly" in changes) await logActivity(db, admin, "plot.geometry", `Outline of Plot ${id} edited on the map`, o);
   const detail = PLOT_FIELDS.details.filter((f) => f !== "new_no" && f in changes && JSON.stringify(before[f]) !== JSON.stringify(after[f]));
   if (detail.length) {
     const names = { type: "category", block: "block", w: "width", d: "depth", area: "area", facing: "facing", also: "extra numbers", description: "description", location: "location", images: "images" };
-    logActivity(db, admin, "plot.update", `Plot ${id} updated: ${detail.map((f) => names[f]).join(", ")}`,
+    await logActivity(db, admin, "plot.update", `Plot ${id} updated: ${detail.map((f) => names[f]).join(", ")}`,
       { ...o, details: Object.fromEntries(detail.filter((f) => f !== "description").map((f) => [f, { from: before[f], to: after[f] }])) });
   }
 }
 
 /* ---------- Website content ---------- */
 
-function validateSection(section, b, db) {
+async function validateSection(section, b, db) {
   const t = (val, f, o) => v.text(val, f, o);
   switch (section) {
     case "contact": {
@@ -246,7 +234,7 @@ function validateSection(section, b, db) {
       return v.list(b.items, "items", { max: 40 }).map((g, i) => ({ url: v.uploadUrl(g && g.url, `items.${i}.url`), caption: t(g && g.caption, `items.${i}.caption`, { max: 140 }) }));
     case "featuredPlots": {
       const nos = [...new Set(v.list(b.nos, "nos", { max: 8 }).map((n) => v.num(n, "nos", { min: 1, integer: true })))];
-      for (const n of nos) if (!db.prepare("SELECT 1 FROM plots WHERE no = ?").get(n)) throw bad(`Plot ${n} doesn't exist.`, { nos: `Plot ${n} doesn't exist.` });
+      for (const n of nos) if (!await db.get("SELECT 1 FROM plots WHERE no = ?", n)) throw bad(`Plot ${n} doesn't exist.`, { nos: `Plot ${n} doesn't exist.` });
       return nos;
     }
     case "emi":
@@ -268,18 +256,18 @@ const SECTION_NAMES = {
 
 /* ---------- Dashboard ---------- */
 
-function stats(db) {
-  const plots = allPlots(db);
+async function stats(db) {
+  const plots = await allPlots(db);
   const by = (s) => plots.filter((p) => p.status === s);
   const sum = (list, f) => list.reduce((t, p) => t + (f(p) || 0), 0);
-  const cats = categories(db).map((c) => {
+  const cats = (await categories(db)).map((c) => {
     const mine = plots.filter((p) => p.type === c.id);
     const n = (s) => mine.filter((p) => p.status === s).length;
     return { id: c.id, name: c.name, color: c.color, total: mine.length, available: n("available"), reserved: n("reserved"), sold: n("sold"), hidden: n("hidden") };
   });
   const day = 24 * 3600 * 1000;
   const since = Date.now() - 30 * day;
-  const enq = db.prepare("SELECT created_at, status FROM enquiries").all();
+  const enq = await db.all("SELECT created_at, status FROM enquiries");
   const start = new Date(); start.setHours(0, 0, 0, 0);
   const days = [];
   for (let i = 29; i >= 0; i--) {
@@ -294,8 +282,8 @@ function stats(db) {
       total: enq.length, last30: enq.filter((e) => e.created_at >= since).length,
       byStatus: Object.fromEntries(ENQ_STATUS.map((s) => [s, enq.filter((e) => e.status === s).length])), days
     },
-    recentActivity: db.prepare("SELECT id, at, admin_email, action, summary FROM activity ORDER BY id DESC LIMIT 12").all().map((r) => ({ ...r })),
-    recentEnquiries: db.prepare("SELECT id, created_at, name, plot_no, plot_label, kind, status FROM enquiries ORDER BY id DESC LIMIT 6").all().map((r) => ({ ...r }))
+    recentActivity: await db.all("SELECT id, at, admin_email, action, summary FROM activity ORDER BY id DESC LIMIT 12"),
+    recentEnquiries: await db.all("SELECT id, created_at, name, plot_no, plot_label, kind, status FROM enquiries ORDER BY id DESC LIMIT 6")
   };
 }
 
@@ -309,25 +297,25 @@ export async function handleAdmin(ctx) {
 
   // Login: the one route that needs no session.
   if (p === "/api/admin/login" && M === "POST") {
-    const lim = loginIpLimit(ip);
+    const lim = await loginIpLimit(db, ip);
     if (!lim.ok) throw new HttpError(429, `Too many sign-in attempts. Try again in ${Math.ceil(lim.retryAfter / 60)} minutes.`);
     const b = await readBody(req, 4 * 1024);
     const email = String(b.email || "").trim().toLowerCase().slice(0, 120);
     const password = String(b.password || "").slice(0, 200);
-    const row = db.prepare("SELECT * FROM admins WHERE email = ?").get(email);
+    const row = await db.get("SELECT * FROM admins WHERE email = ?", email);
     if (row && auth.isLocked(row)) {
       throw new HttpError(429, "This account is locked for 15 minutes after too many failed attempts.");
     }
     const ok = row && row.active ? await auth.verifyPassword(password, row.pass_hash) : (await auth.burnTime(password), false);
     if (!ok) {
-      if (row) auth.recordFailure(db, row);
-      logActivity(db, null, "auth.failed", `Failed sign-in for ${email || "(blank)"} from ${ip}`, { email: email || "unknown" });
+      if (row) await auth.recordFailure(db, row);
+      await logActivity(db, null, "auth.failed", `Failed sign-in for ${email || "(blank)"} from ${ip}`, { email: email || "unknown" });
       throw new HttpError(401, "The e-mail or password is incorrect.");
     }
-    auth.recordSuccess(db, row);
-    auth.purgeSessions(db);
-    const s = auth.createSession(db, row.id, ip, req.headers["user-agent"]);
-    logActivity(db, row, "auth.login", `${row.name} signed in`, { entity: "admin", entityId: row.id });
+    await auth.recordSuccess(db, row);
+    await auth.purgeSessions(db);
+    const s = await auth.createSession(db, row.id, ip, req.headers["user-agent"]);
+    await logActivity(db, row, "auth.login", `${row.name} signed in`, { entity: "admin", entityId: row.id });
     return sendJson(res, 200, { admin: adminView(row), csrf: s.csrf }, {
       "Set-Cookie": cookie(auth.COOKIE, s.token, { secure: ctx.config.secureCookies, maxAge: auth.ABSOLUTE_MS / 1000 })
     });
@@ -341,65 +329,71 @@ export async function handleAdmin(ctx) {
 
   if (p === "/api/admin/me" && M === "GET") return sendJson(res, 200, { admin: adminView(admin), csrf: ctx.session.csrf, roles: auth.ROLES });
   if (p === "/api/admin/logout" && M === "POST") {
-    auth.destroySession(db, ctx.token);
-    logActivity(db, admin, "auth.logout", `${admin.name} signed out`, { entity: "admin", entityId: admin.id });
+    await auth.destroySession(db, ctx.token);
+    await logActivity(db, admin, "auth.logout", `${admin.name} signed out`, { entity: "admin", entityId: admin.id });
     return sendJson(res, 200, { ok: true }, { "Set-Cookie": cookie(auth.COOKIE, "", { secure: ctx.config.secureCookies, maxAge: 0 }) });
   }
   if (p === "/api/admin/password" && M === "POST") {
     const b = await readBody(req, 4 * 1024);
-    const row = db.prepare("SELECT * FROM admins WHERE id = ?").get(admin.id);
+    const row = await db.get("SELECT * FROM admins WHERE id = ?", admin.id);
     if (!(await auth.verifyPassword(String(b.current || ""), row.pass_hash))) throw bad("Your current password is incorrect.", { current: "Incorrect." });
     const problem = auth.passwordProblem(b.password, row.email);
     if (problem) throw bad(problem, { password: problem });
     if (b.password === b.current) throw bad("Choose a new password, different from the current one.", { password: "Must be different." });
-    db.prepare("UPDATE admins SET pass_hash = ?, must_change = 0 WHERE id = ?").run(await auth.hashPassword(b.password), admin.id);
-    auth.destroyOtherSessions(db, admin.id, ctx.token);
-    logActivity(db, admin, "auth.password", `${admin.name} changed their password`, { entity: "admin", entityId: admin.id });
+    await db.run("UPDATE admins SET pass_hash = ?, must_change = 0 WHERE id = ?", await auth.hashPassword(b.password), admin.id);
+    await auth.destroyOtherSessions(db, admin.id, ctx.token);
+    await logActivity(db, admin, "auth.password", `${admin.name} changed their password`, { entity: "admin", entityId: admin.id });
     return sendJson(res, 200, { ok: true });
   }
   if (admin.must_change) throw new HttpError(403, "Please set a new password first.", { code: "password_change_required" });
 
-  if (p === "/api/admin/events" && M === "GET") return sseConnect(req, res, "admin");
+  // Polled every few seconds by the panel so changes by other admins and new enquiries show up.
+  if (p === "/api/admin/version" && M === "GET") {
+    const rows = await db.all("SELECT key, value FROM meta WHERE key IN ('plotsVersion', 'geomVersion', 'siteVersion')");
+    const meta = Object.fromEntries(rows.map((r) => [r.key, Number(r.value)]));
+    const last = await db.get("SELECT MAX(id) id FROM enquiries");
+    return sendJson(res, 200, { plots: meta.plotsVersion || 0, geom: meta.geomVersion || 0, site: meta.siteVersion || 0, enquiry: (last && last.id) || 0 });
+  }
 
-  if (p === "/api/admin/stats" && M === "GET") { need(ctx, "dashboard"); return sendJson(res, 200, stats(db)); }
+  if (p === "/api/admin/stats" && M === "GET") { need(ctx, "dashboard"); return sendJson(res, 200, await stats(db)); }
 
   /* ----- Plots ----- */
   if (p === "/api/admin/plots" && M === "GET") {
     need(ctx, "plots.read");
-    const lay = layout(db);
-    const enqCounts = Object.fromEntries(db.prepare("SELECT plot_no, COUNT(*) n FROM enquiries WHERE plot_no IS NOT NULL GROUP BY plot_no").all().map((r) => [r.plot_no, r.n]));
+    const lay = await layout(db);
+    const enqCounts = Object.fromEntries((await db.all("SELECT plot_no, COUNT(*) n FROM enquiries WHERE plot_no IS NOT NULL GROUP BY plot_no")).map((r) => [r.plot_no, r.n]));
     return sendJson(res, 200, {
-      plots: allPlots(db).map((x) => ({ ...x, enquiries: enqCounts[x.no] || 0 })),
-      categories: categories(db),
-      blocks: db.prepare("SELECT id, label FROM blocks ORDER BY sort, id").all().map((r) => ({ ...r })),
+      plots: (await allPlots(db)).map((x) => ({ ...x, enquiries: enqCounts[x.no] || 0 })),
+      categories: await categories(db),
+      blocks: await db.all("SELECT id, label FROM blocks ORDER BY sort, id"),
       layout: { page: lay.page, ftPerPt: lay.ftPerPt, reserved: lay.reserved },
       facings: v.FACINGS,
-      versions: { plots: Number(getMeta(db, "plotsVersion")), geom: Number(getMeta(db, "geomVersion")) }
+      versions: { plots: Number(await getMeta(db, "plotsVersion")), geom: Number(await getMeta(db, "geomVersion")) }
     });
   }
   if (p === "/api/admin/plots" && M === "POST") {
     need(ctx, "plots.write");
     const b = await readBody(req, 50 * 1024);
-    const lay = layout(db);
+    const lay = await layout(db);
     const no = v.num(b.no, "no", { min: 1, max: 99999, integer: true, required: true });
-    if (numberTaken(db, no)) throw bad(`Plot number ${no} is already used.`, { no: "Already used." });
+    if (await numberTaken(db, no)) throw bad(`Plot number ${no} is already used.`, { no: "Already used." });
     if (!b.type) throw bad("Choose a category.", { type: "Required." });
     if (!b.poly) throw bad("Place the plot on the map first.", { poly: "Required." });
-    const input = readPlotInput(db, b, null, lay.page);
+    const input = await readPlotInput(db, b, null, lay.page);
     if (input.price_mode && input.price_mode !== "category") need(ctx, "prices.write");
-    for (const n of input.also || []) if (n === no || numberTaken(db, n)) throw bad(`Plot number ${n} is already used.`, { also: `${n} is already used.` });
+    for (const n of input.also || []) if (n === no || await numberTaken(db, n)) throw bad(`Plot number ${n} is already used.`, { also: `${n} is already used.` });
     const now = Date.now();
     const area = input.area ?? (input.w && input.d ? Math.round(input.w * input.d) : polyAreaSqft(input.poly, lay.ftPerPt));
     const status = input.status || "available";
-    db.prepare(`INSERT INTO plots (no, also, type, block, w, d, area, facing, poly, c, status, price_mode, rate_sqft, custom_price, description, location, status_changed_at, created_at, updated_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(
+    await db.run(`INSERT INTO plots (no, also, type, block, w, d, area, facing, poly, c, status, price_mode, rate_sqft, custom_price, description, location, status_changed_at, created_at, updated_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, 
       no, JSON.stringify(input.also || []), input.type, input.block ?? null, input.w ?? null, input.d ?? null, area,
       JSON.stringify(input.facing || []), JSON.stringify(input.poly), JSON.stringify(centroid(input.poly)), status,
       input.price_mode || "category", input.rate_sqft ?? null, input.custom_price ?? null, input.description || "", input.location || "", now, now, now);
-    if (status === "sold") db.prepare("UPDATE plots SET sold_at = ?, sold_price = ? WHERE no = ?").run(now, input.sold_price ?? getPlot(db, no).price, no);
-    const plot = getPlot(db, no);
-    logActivity(db, admin, "plot.create", `Plot ${no} created (${plot.type}, ${STATUS_LABEL[status]}, ${lakhs(plot.price)})`, { entity: "plot", entityId: no });
-    ctx.plotsChanged(true);
+    if (status === "sold") await db.run("UPDATE plots SET sold_at = ?, sold_price = ? WHERE no = ?", now, input.sold_price ?? (await getPlot(db, no)).price, no);
+    const plot = await getPlot(db, no);
+    await logActivity(db, admin, "plot.create", `Plot ${no} created (${plot.type}, ${STATUS_LABEL[status]}, ${lakhs(plot.price)})`, { entity: "plot", entityId: no });
+    await ctx.plotsChanged(true);
     return sendJson(res, 201, { plot });
   }
   if (p === "/api/admin/plots/bulk-status" && M === "POST") {
@@ -409,25 +403,23 @@ export async function handleAdmin(ctx) {
     const nos = [...new Set(v.list(b.nos, "nos", { max: 1000 }).map((n) => v.num(n, "nos", { min: 1, integer: true })))];
     if (!nos.length) throw bad("Select at least one plot.");
     const changed = [];
-    db.exec("BEGIN");
-    try {
-      const now = Date.now();
-      for (const no of nos) {
-        const before = getPlot(db, no);
-        if (!before || before.status === status) continue;
-        const sold = status === "sold";
-        db.prepare("UPDATE plots SET status = ?, status_changed_at = ?, sold_at = ?, sold_price = ?, updated_at = ? WHERE no = ?")
-          .run(status, now, sold ? now : null, sold ? before.price : null, now, no);
-        changed.push({ no, from: before.status });
-      }
-      db.exec("COMMIT");
-    } catch (e) { db.exec("ROLLBACK"); throw e; }
+    const writes = [];
+    const now = Date.now();
+    const current = new Map((await allPlots(db)).map((x) => [x.no, x]));
+    for (const no of nos) {
+      const before = current.get(no);
+      if (!before || before.status === status) continue;
+      const sold = status === "sold";
+      writes.push(["UPDATE plots SET status = ?, status_changed_at = ?, sold_at = ?, sold_price = ?, updated_at = ? WHERE no = ?", status, now, sold ? now : null, sold ? before.price : null, now, no]);
+      changed.push({ no, from: before.status });
+    }
+    await db.batch(writes);
     if (changed.length) {
       const list = changed.map((c) => c.no);
-      logActivity(db, admin, status === "sold" ? "plot.sold" : "plot.status",
+      await logActivity(db, admin, status === "sold" ? "plot.sold" : "plot.status",
         `${changed.length === 1 ? "Plot " + list[0] : changed.length + " plots"} marked as ${STATUS_LABEL[status]}` + (changed.length > 1 ? `: ${list.slice(0, 20).join(", ")}${list.length > 20 ? "…" : ""}` : ""),
         { entity: "plot", entityId: list.length === 1 ? list[0] : null, details: { to: status, plots: changed } });
-      ctx.plotsChanged(changed.some((c) => (c.from === "hidden") !== (status === "hidden")));
+      await ctx.plotsChanged(changed.some((c) => (c.from === "hidden") !== (status === "hidden")));
     }
     return sendJson(res, 200, { changed: changed.length });
   }
@@ -435,67 +427,67 @@ export async function handleAdmin(ctx) {
     need(ctx, "plots.read");
     const no = intParam(m[1], "plot");
     if (M === "GET") {
-      const plot = getPlot(db, no);
+      const plot = await getPlot(db, no);
       if (!plot) throw new HttpError(404, `Plot ${no} doesn't exist.`);
-      const enquiries = db.prepare("SELECT id, created_at, name, phone, status FROM enquiries WHERE plot_no = ? ORDER BY id DESC").all(no).map((r) => ({ ...r }));
-      const history = db.prepare("SELECT at, admin_email, summary FROM activity WHERE entity = 'plot' AND entity_id = ? ORDER BY id DESC LIMIT 30").all(String(no)).map((r) => ({ ...r }));
+      const enquiries = await db.all("SELECT id, created_at, name, phone, status FROM enquiries WHERE plot_no = ? ORDER BY id DESC", no);
+      const history = await db.all("SELECT at, admin_email, summary FROM activity WHERE entity = 'plot' AND entity_id = ? ORDER BY id DESC LIMIT 30", String(no));
       return sendJson(res, 200, { plot, enquiries, history });
     }
     if (M === "PATCH") {
       const b = await readBody(req, 50 * 1024);
-      const current = getPlot(db, no);
+      const current = await getPlot(db, no);
       if (!current) throw new HttpError(404, `Plot ${no} doesn't exist.`);
-      const changes = readPlotInput(db, b, current, layout(db).page);
+      const changes = await readPlotInput(db, b, current, (await layout(db)).page);
       if (!Object.keys(changes).length) throw bad("Nothing to change.");
       permsForChange(ctx, changes);
-      return sendJson(res, 200, { plot: applyPlotUpdate(ctx, no, changes) });
+      return sendJson(res, 200, { plot: await applyPlotUpdate(ctx, no, changes) });
     }
     if (M === "DELETE") {
       need(ctx, "plots.delete");
-      const plot = getPlot(db, no);
+      const plot = await getPlot(db, no);
       if (!plot) throw new HttpError(404, `Plot ${no} doesn't exist.`);
-      db.prepare("DELETE FROM plots WHERE no = ?").run(no);
-      plot.images.forEach((u) => removeUpload(ctx, u));
-      const site = getSite(db);
+      await db.run("DELETE FROM plots WHERE no = ?", no);
+      for (const u of plot.images) await removeUpload(ctx, u);
+      const site = await getSite(db);
       if (site.featuredPlots.includes(no)) {
         site.featuredPlots = site.featuredPlots.filter((n) => n !== no);
-        db.prepare("UPDATE settings SET value = ?, updated_at = ? WHERE key = 'site'").run(JSON.stringify(site), Date.now());
+        await db.run("UPDATE settings SET value = ?, updated_at = ? WHERE key = 'site'", JSON.stringify(site), Date.now());
       }
-      logActivity(db, admin, "plot.delete", `Plot ${no} deleted (${plot.type}, was ${STATUS_LABEL[plot.status]})`, { entity: "plot", entityId: no, details: { plot: { ...plot, poly: undefined } } });
-      ctx.plotsChanged(true);
+      await logActivity(db, admin, "plot.delete", `Plot ${no} deleted (${plot.type}, was ${STATUS_LABEL[plot.status]})`, { entity: "plot", entityId: no, details: { plot: { ...plot, poly: undefined } } });
+      await ctx.plotsChanged(true);
       return sendJson(res, 200, { ok: true });
     }
   }
   if ((m = /^\/api\/admin\/plots\/(\d+)\/images$/.exec(p)) && M === "POST") {
     need(ctx, "plots.write");
     const no = intParam(m[1], "plot");
-    const plot = getPlot(db, no);
+    const plot = await getPlot(db, no);
     if (!plot) throw new HttpError(404, `Plot ${no} doesn't exist.`);
     if (plot.images.length >= 12) throw bad("A plot can have up to 12 images. Remove one first.");
-    const b = await readBody(req, 8 * 1024 * 1024);
-    const url2 = saveImage(ctx, b.dataUrl);
-    db.prepare("UPDATE plots SET images = ?, updated_at = ? WHERE no = ?").run(JSON.stringify([...plot.images, url2]), Date.now(), no);
-    logActivity(db, admin, "plot.image", `Image added to Plot ${no}`, { entity: "plot", entityId: no });
-    ctx.plotsChanged(false);
-    return sendJson(res, 201, { plot: getPlot(db, no) });
+    const b = await readBody(req, 4 * 1024 * 1024);
+    const url2 = await saveImage(ctx, b.dataUrl);
+    await db.run("UPDATE plots SET images = ?, updated_at = ? WHERE no = ?", JSON.stringify([...plot.images, url2]), Date.now(), no);
+    await logActivity(db, admin, "plot.image", `Image added to Plot ${no}`, { entity: "plot", entityId: no });
+    await ctx.plotsChanged(false);
+    return sendJson(res, 201, { plot: await getPlot(db, no) });
   }
   if ((m = /^\/api\/admin\/plots\/(\d+)\/images\/remove$/.exec(p)) && M === "POST") {
     need(ctx, "plots.write");
     const no = intParam(m[1], "plot");
-    const plot = getPlot(db, no);
+    const plot = await getPlot(db, no);
     if (!plot) throw new HttpError(404, `Plot ${no} doesn't exist.`);
     const b = await readBody(req, 4 * 1024);
     if (!plot.images.includes(b.url)) throw bad("That image isn't on this plot.");
-    db.prepare("UPDATE plots SET images = ?, updated_at = ? WHERE no = ?").run(JSON.stringify(plot.images.filter((u) => u !== b.url)), Date.now(), no);
-    removeUpload(ctx, b.url);
-    logActivity(db, admin, "plot.image", `Image removed from Plot ${no}`, { entity: "plot", entityId: no });
-    ctx.plotsChanged(false);
-    return sendJson(res, 200, { plot: getPlot(db, no) });
+    await db.run("UPDATE plots SET images = ?, updated_at = ? WHERE no = ?", JSON.stringify(plot.images.filter((u) => u !== b.url)), Date.now(), no);
+    await removeUpload(ctx, b.url);
+    await logActivity(db, admin, "plot.image", `Image removed from Plot ${no}`, { entity: "plot", entityId: no });
+    await ctx.plotsChanged(false);
+    return sendJson(res, 200, { plot: await getPlot(db, no) });
   }
 
   /* ----- Categories and pricing ----- */
   if ((m = /^\/api\/admin\/categories\/([a-z0-9-]+)$/.exec(p)) && M === "PATCH") {
-    const cat = db.prepare("SELECT * FROM categories WHERE id = ?").get(m[1]);
+    const cat = await db.get("SELECT * FROM categories WHERE id = ?", m[1]);
     if (!cat) throw new HttpError(404, "No such category.");
     const b = await readBody(req, 8 * 1024);
     const ch = {};
@@ -511,21 +503,21 @@ export async function handleAdmin(ctx) {
     const rate = "rate_sqft" in ch ? ch.rate_sqft : cat.rate_sqft;
     if (pricing === "sqft" && !(rate > 0)) throw bad("Enter the price per sq ft.", { rate_sqft: "Required for per sq ft pricing." });
     if (!Object.keys(ch).length) throw bad("Nothing to change.");
-    const before = allPlots(db).filter((x) => x.type === cat.id);
+    const before = (await allPlots(db)).filter((x) => x.type === cat.id);
     const keys = Object.keys(ch);
-    db.prepare(`UPDATE categories SET ${keys.map((k) => k + " = ?").join(", ")} WHERE id = ?`).run(...keys.map((k) => ch[k]), cat.id);
-    const after = allPlots(db).filter((x) => x.type === cat.id);
+    await db.run(`UPDATE categories SET ${keys.map((k) => k + " = ?").join(", ")} WHERE id = ?`, ...keys.map((k) => ch[k]), cat.id);
+    const after = (await allPlots(db)).filter((x) => x.type === cat.id);
     const moved = after.filter((x, i) => x.price !== before[i].price).length;
     const parts = [];
     if (ch.pricing && ch.pricing !== cat.pricing) parts.push(`pricing set to ${ch.pricing === "sqft" ? "per sq ft" : "fixed per plot"}`);
     if ("base_price" in ch && ch.base_price !== cat.base_price) parts.push(`plot price ${lakhs(cat.base_price)} → ${lakhs(ch.base_price)}`);
     if ("rate_sqft" in ch && ch.rate_sqft !== cat.rate_sqft) parts.push(`rate ₹${cat.rate_sqft || "–"} → ₹${ch.rate_sqft}/sq ft`);
-    if (parts.length) logActivity(db, admin, "plot.price", `${cat.name}: ${parts.join(", ")} (${moved} plot prices changed)`, { entity: "category", entityId: cat.id, details: { before: cat, changes: ch } });
+    if (parts.length) await logActivity(db, admin, "plot.price", `${cat.name}: ${parts.join(", ")} (${moved} plot prices changed)`, { entity: "category", entityId: cat.id, details: { before: cat, changes: ch } });
     const other = keys.filter((k) => ["name", "color", "blurb"].includes(k));
-    if (other.length) logActivity(db, admin, "category.update", `${cat.name} updated: ${other.join(", ")}`, { entity: "category", entityId: cat.id });
-    ctx.plotsChanged(false);
-    ctx.siteChanged();
-    return sendJson(res, 200, { category: { ...db.prepare("SELECT * FROM categories WHERE id = ?").get(cat.id) }, changedPlots: moved });
+    if (other.length) await logActivity(db, admin, "category.update", `${cat.name} updated: ${other.join(", ")}`, { entity: "category", entityId: cat.id });
+    await ctx.plotsChanged(false);
+    await ctx.siteChanged();
+    return sendJson(res, 200, { category: { ...await db.get("SELECT * FROM categories WHERE id = ?", cat.id) }, changedPlots: moved });
   }
   if (p === "/api/admin/pricing/apply" && M === "POST") {
     need(ctx, "prices.write");
@@ -534,46 +526,41 @@ export async function handleAdmin(ctx) {
     const rate = mode === "sqft" ? v.num(b.rate_sqft, "rate_sqft", { min: 1, max: 1000000, required: true }) : null;
     const nos = [...new Set(v.list(b.nos, "nos", { max: 2000 }).map((n) => v.num(n, "nos", { min: 1, integer: true })))];
     if (!nos.length) throw bad("Select at least one plot.");
-    const before = Object.fromEntries(allPlots(db).map((x) => [x.no, x.price]));
+    const before = Object.fromEntries((await allPlots(db)).map((x) => [x.no, x.price]));
     const now = Date.now();
-    db.exec("BEGIN");
-    try {
-      const st = db.prepare("UPDATE plots SET price_mode = ?, rate_sqft = ?, custom_price = NULL, updated_at = ? WHERE no = ?");
-      nos.forEach((n) => st.run(mode, rate, now, n));
-      db.exec("COMMIT");
-    } catch (e) { db.exec("ROLLBACK"); throw e; }
-    const after = allPlots(db).filter((x) => nos.includes(x.no));
+    await db.batch(nos.map((n) => ["UPDATE plots SET price_mode = ?, rate_sqft = ?, custom_price = NULL, updated_at = ? WHERE no = ?", mode, rate, now, n]));
+    const after = (await allPlots(db)).filter((x) => nos.includes(x.no));
     const moved = after.filter((x) => x.price !== before[x.no]);
-    logActivity(db, admin, "plot.price",
+    await logActivity(db, admin, "plot.price",
       `${nos.length} plots set to ${mode === "sqft" ? "₹" + rate + " per sq ft" : "their category price"} (${moved.length} prices changed)`,
       { entity: "plot", details: { mode, rate_sqft: rate, changes: moved.slice(0, 200).map((x) => ({ no: x.no, from: before[x.no], to: x.price })) } });
-    ctx.plotsChanged(false);
+    await ctx.plotsChanged(false);
     return sendJson(res, 200, { changed: moved.length });
   }
 
   /* ----- Enquiries ----- */
   if (p === "/api/admin/enquiries" && M === "GET") {
     need(ctx, "enquiries.read");
-    const rows = db.prepare(`SELECT e.*, (SELECT COUNT(*) FROM enquiry_notes n WHERE n.enquiry_id = e.id) AS notes,
-      (SELECT status FROM plots WHERE plots.no = e.plot_no) AS plot_status FROM enquiries e ORDER BY e.id DESC LIMIT 5000`).all();
+    const rows = await db.all(`SELECT e.*, (SELECT COUNT(*) FROM enquiry_notes n WHERE n.enquiry_id = e.id) AS notes,
+      (SELECT status FROM plots WHERE plots.no = e.plot_no) AS plot_status FROM enquiries e ORDER BY e.id DESC LIMIT 5000`);
     return sendJson(res, 200, { enquiries: rows.map((r) => ({ ...r, ip: undefined, ua: undefined })) });
   }
   if (p === "/api/admin/enquiries/bulk-delete" && M === "POST") {
     need(ctx, "enquiries.delete");
     const b = await readBody(req, 50 * 1024);
     const ids = [...new Set(v.list(b.ids, "ids", { max: 1000 }).map((n) => v.num(n, "ids", { min: 1, integer: true })))];
-    let n = 0;
-    for (const id of ids) n += Number(db.prepare("DELETE FROM enquiries WHERE id = ?").run(id).changes);
-    if (n) logActivity(db, admin, "enquiry.delete", `${n} ${n === 1 ? "enquiry" : "enquiries"} deleted`, { entity: "enquiry", details: { ids } });
+    const results = await db.batch(ids.flatMap((id) => [["DELETE FROM enquiry_notes WHERE enquiry_id = ?", id], ["DELETE FROM enquiries WHERE id = ?", id]]));
+    const n = results.filter((_, i) => i % 2 === 1).reduce((t, rs) => t + rs.rowsAffected, 0);
+    if (n) await logActivity(db, admin, "enquiry.delete", `${n} ${n === 1 ? "enquiry" : "enquiries"} deleted`, { entity: "enquiry", details: { ids } });
     return sendJson(res, 200, { deleted: n });
   }
   if ((m = /^\/api\/admin\/enquiries\/(\d+)$/.exec(p))) {
     need(ctx, "enquiries.read");
     const id = intParam(m[1], "enquiry");
-    const e = db.prepare("SELECT * FROM enquiries WHERE id = ?").get(id);
+    const e = await db.get("SELECT * FROM enquiries WHERE id = ?", id);
     if (!e) throw new HttpError(404, "That enquiry no longer exists.");
     if (M === "GET") {
-      const notes = db.prepare("SELECT id, admin_name, text, created_at FROM enquiry_notes WHERE enquiry_id = ? ORDER BY id").all(id).map((r) => ({ ...r }));
+      const notes = await db.all("SELECT id, admin_name, text, created_at FROM enquiry_notes WHERE enquiry_id = ? ORDER BY id", id);
       return sendJson(res, 200, { enquiry: { ...e, ip: undefined, ua: undefined }, notes });
     }
     if (M === "PATCH") {
@@ -581,64 +568,67 @@ export async function handleAdmin(ctx) {
       const b = await readBody(req, 4 * 1024);
       const status = v.oneOf(b.status, "status", ENQ_STATUS);
       if (status !== e.status) {
-        db.prepare("UPDATE enquiries SET status = ?, updated_at = ? WHERE id = ?").run(status, Date.now(), id);
+        await db.run("UPDATE enquiries SET status = ?, updated_at = ? WHERE id = ?", status, Date.now(), id);
         const cap = (s) => s[0].toUpperCase() + s.slice(1);
-        logActivity(db, admin, "enquiry.status", `Enquiry from ${e.name} moved from ${cap(e.status)} to ${cap(status)}`, { entity: "enquiry", entityId: id, details: { from: e.status, to: status } });
+        await logActivity(db, admin, "enquiry.status", `Enquiry from ${e.name} moved from ${cap(e.status)} to ${cap(status)}`, { entity: "enquiry", entityId: id, details: { from: e.status, to: status } });
       }
       return sendJson(res, 200, { ok: true });
     }
     if (M === "DELETE") {
       need(ctx, "enquiries.delete");
-      db.prepare("DELETE FROM enquiries WHERE id = ?").run(id);
-      logActivity(db, admin, "enquiry.delete", `Enquiry from ${e.name} deleted`, { entity: "enquiry", entityId: id });
+      await db.batch([["DELETE FROM enquiry_notes WHERE enquiry_id = ?", id], ["DELETE FROM enquiries WHERE id = ?", id]]);
+      await logActivity(db, admin, "enquiry.delete", `Enquiry from ${e.name} deleted`, { entity: "enquiry", entityId: id });
       return sendJson(res, 200, { ok: true });
     }
   }
   if ((m = /^\/api\/admin\/enquiries\/(\d+)\/notes$/.exec(p)) && M === "POST") {
     need(ctx, "enquiries.write");
     const id = intParam(m[1], "enquiry");
-    const e = db.prepare("SELECT id, name FROM enquiries WHERE id = ?").get(id);
+    const e = await db.get("SELECT id, name FROM enquiries WHERE id = ?", id);
     if (!e) throw new HttpError(404, "That enquiry no longer exists.");
     const b = await readBody(req, 8 * 1024);
     const txt = v.text(b.text, "text", { min: 1, max: 2000, multiline: true });
     const now = Date.now();
-    db.prepare("INSERT INTO enquiry_notes (enquiry_id, admin_id, admin_name, text, created_at) VALUES (?, ?, ?, ?, ?)").run(id, admin.id, admin.name, txt, now);
-    db.prepare("UPDATE enquiries SET updated_at = ? WHERE id = ?").run(now, id);
-    logActivity(db, admin, "enquiry.note", `Note added to the enquiry from ${e.name}`, { entity: "enquiry", entityId: id });
+    await db.run("INSERT INTO enquiry_notes (enquiry_id, admin_id, admin_name, text, created_at) VALUES (?, ?, ?, ?, ?)", id, admin.id, admin.name, txt, now);
+    await db.run("UPDATE enquiries SET updated_at = ? WHERE id = ?", now, id);
+    await logActivity(db, admin, "enquiry.note", `Note added to the enquiry from ${e.name}`, { entity: "enquiry", entityId: id });
     return sendJson(res, 201, { ok: true });
   }
 
   /* ----- Website content ----- */
   if (p === "/api/admin/settings" && M === "GET") {
     need(ctx, "plots.read");
-    return sendJson(res, 200, { site: getSite(db), icons: AMENITY_ICONS, sections: SECTION_NAMES });
+    return sendJson(res, 200, { site: await getSite(db), icons: AMENITY_ICONS, sections: SECTION_NAMES });
   }
   if ((m = /^\/api\/admin\/settings\/([a-zA-Z]+)$/.exec(p)) && M === "PUT") {
     need(ctx, "content.write");
     const section = m[1];
     if (!SECTION_NAMES[section]) throw new HttpError(404, "No such section.");
     const b = await readBody(req, 100 * 1024);
-    const value = validateSection(section, b, db);
-    const site = getSite(db);
+    const value = await validateSection(section, b, db);
+    const site = await getSite(db);
     const old = site[section];
     site[section] = value;
-    db.prepare("UPDATE settings SET value = ?, updated_at = ? WHERE key = 'site'").run(JSON.stringify(site), Date.now());
-    // Images taken out of the banner or gallery are deleted from disk.
+    await db.run("UPDATE settings SET value = ?, updated_at = ? WHERE key = 'site'", JSON.stringify(site), Date.now());
+    // Images taken out of the banner or gallery are deleted from storage.
     if (section === "hero" || section === "gallery") {
       const urls = (x) => (section === "hero" ? x.images : x.map((g) => g.url)) || [];
       const keep = new Set(urls(value));
-      urls(old || (section === "hero" ? { images: [] } : [])).forEach((u) => { if (!keep.has(u)) removeUpload(ctx, u); });
+      for (const u of urls(old || (section === "hero" ? { images: [] } : []))) if (!keep.has(u)) await removeUpload(ctx, u);
     }
-    logActivity(db, admin, "settings.update", `${SECTION_NAMES[section]} updated`, { entity: "settings", entityId: section, details: { from: old, to: value } });
-    ctx.siteChanged();
+    await logActivity(db, admin, "settings.update", `${SECTION_NAMES[section]} updated`, { entity: "settings", entityId: section, details: { from: old, to: value } });
+    await ctx.siteChanged();
     return sendJson(res, 200, { site });
   }
   if (p === "/api/admin/uploads" && M === "POST") {
     if (!auth.can(admin, "content.write") && !auth.can(admin, "plots.write")) need(ctx, "content.write");
-    const b = await readBody(req, 8 * 1024 * 1024);
-    const url2 = saveImage(ctx, b.dataUrl);
+    const b = await readBody(req, 4 * 1024 * 1024);
+    const url2 = await saveImage(ctx, b.dataUrl);
     return sendJson(res, 201, { url: url2 });
   }
+
+  /* ----- Nearby places ----- */
+  if (p === "/api/admin/places" || p.startsWith("/api/admin/places/")) return handlePlacesAdmin(ctx, p, M);
 
   /* ----- Activity log ----- */
   if (p === "/api/admin/activity" && M === "GET") {
@@ -650,7 +640,7 @@ export async function handleAdmin(ctx) {
     if (q) { where.push("(summary LIKE ? OR admin_email LIKE ?)"); args.push(`%${q}%`, `%${q}%`); }
     if (action) { where.push("action LIKE ?"); args.push(action.replace(/[^a-z._]/g, "") + "%"); }
     if (before) { where.push("id < ?"); args.push(before); }
-    const rows = db.prepare(`SELECT id, at, admin_email, action, entity, entity_id, summary, details FROM activity ${where.length ? "WHERE " + where.join(" AND ") : ""} ORDER BY id DESC LIMIT 100`).all(...args);
+    const rows = await db.all(`SELECT id, at, admin_email, action, entity, entity_id, summary, details FROM activity ${where.length ? "WHERE " + where.join(" AND ") : ""} ORDER BY id DESC LIMIT 100`, ...args);
     return sendJson(res, 200, { items: rows.map((r) => ({ ...r, details: r.details ? JSON.parse(r.details) : null })) });
   }
 
@@ -658,7 +648,7 @@ export async function handleAdmin(ctx) {
   if (p === "/api/admin/users" && M === "GET") {
     need(ctx, "users.manage");
     return sendJson(res, 200, {
-      users: db.prepare("SELECT id, email, name, role, active, must_change, created_at, last_login, locked_until FROM admins ORDER BY id").all().map((r) => ({ ...r })),
+      users: await db.all("SELECT id, email, name, role, active, must_change, created_at, last_login, locked_until FROM admins ORDER BY id"),
       roles: auth.ROLES
     });
   }
@@ -668,18 +658,18 @@ export async function handleAdmin(ctx) {
     const email = v.email(b.email, "email", { required: true });
     const name = v.text(b.name, "name", { min: 2, max: 60 });
     const role = v.oneOf(b.role, "role", Object.keys(auth.ROLES));
-    if (db.prepare("SELECT 1 FROM admins WHERE email = ?").get(email)) throw bad("An admin with this e-mail already exists.", { email: "Already exists." });
+    if (await db.get("SELECT 1 FROM admins WHERE email = ?", email)) throw bad("An admin with this e-mail already exists.", { email: "Already exists." });
     const temp = auth.randomPassword();
-    const r = db.prepare("INSERT INTO admins (email, name, role, pass_hash, must_change, created_at) VALUES (?, ?, ?, ?, 1, ?)").run(email, name, role, await auth.hashPassword(temp), Date.now());
-    logActivity(db, admin, "user.create", `Admin ${email} added as ${auth.ROLES[role].label}`, { entity: "admin", entityId: r.lastInsertRowid });
+    const r = await db.run("INSERT INTO admins (email, name, role, pass_hash, must_change, created_at) VALUES (?, ?, ?, ?, 1, ?)", email, name, role, await auth.hashPassword(temp), Date.now());
+    await logActivity(db, admin, "user.create", `Admin ${email} added as ${auth.ROLES[role].label}`, { entity: "admin", entityId: r.lastInsertRowid });
     return sendJson(res, 201, { id: Number(r.lastInsertRowid), tempPassword: temp });
   }
   if ((m = /^\/api\/admin\/users\/(\d+)$/.exec(p))) {
     need(ctx, "users.manage");
     const id = intParam(m[1], "admin");
-    const u = db.prepare("SELECT * FROM admins WHERE id = ?").get(id);
+    const u = await db.get("SELECT * FROM admins WHERE id = ?", id);
     if (!u) throw new HttpError(404, "No such admin.");
-    const owners = () => db.prepare("SELECT COUNT(*) n FROM admins WHERE role = 'owner' AND active = 1").get().n;
+    const owners = async () => (await db.get("SELECT COUNT(*) n FROM admins WHERE role = 'owner' AND active = 1")).n;
     if (M === "PATCH") {
       const b = await readBody(req, 4 * 1024);
       const ch = {};
@@ -687,7 +677,7 @@ export async function handleAdmin(ctx) {
       if ("role" in b) ch.role = v.oneOf(b.role, "role", Object.keys(auth.ROLES));
       if ("active" in b) ch.active = v.bool(b.active) ? 1 : 0;
       const losingOwner = u.role === "owner" && u.active && ((ch.role && ch.role !== "owner") || ch.active === 0);
-      if (losingOwner && owners() <= 1) throw bad("There must always be at least one active owner.");
+      if (losingOwner && (await owners()) <= 1) throw bad("There must always be at least one active owner.");
       if (id === admin.id && (ch.active === 0 || (ch.role && ch.role !== u.role))) throw bad("You can't change your own role or deactivate yourself.");
       let temp = null;
       if (v.bool(b.resetPassword)) {
@@ -699,17 +689,17 @@ export async function handleAdmin(ctx) {
       }
       const keys = Object.keys(ch);
       if (!keys.length) throw bad("Nothing to change.");
-      db.prepare(`UPDATE admins SET ${keys.map((k) => k + " = ?").join(", ")} WHERE id = ?`).run(...keys.map((k) => ch[k]), id);
-      if (ch.active === 0 || temp || ch.role) db.prepare("DELETE FROM sessions WHERE admin_id = ?").run(id);
+      await db.run(`UPDATE admins SET ${keys.map((k) => k + " = ?").join(", ")} WHERE id = ?`, ...keys.map((k) => ch[k]), id);
+      if (ch.active === 0 || temp || ch.role) await db.run("DELETE FROM sessions WHERE admin_id = ?", id);
       const what = [ch.role && `role ${auth.ROLES[ch.role].label}`, ch.active === 0 && "deactivated", ch.active === 1 && "activated", ch.name && "name", temp && "password reset"].filter(Boolean);
-      logActivity(db, admin, "user.update", `Admin ${u.email} updated: ${what.join(", ")}`, { entity: "admin", entityId: id });
+      await logActivity(db, admin, "user.update", `Admin ${u.email} updated: ${what.join(", ")}`, { entity: "admin", entityId: id });
       return sendJson(res, 200, { ok: true, tempPassword: temp });
     }
     if (M === "DELETE") {
       if (id === admin.id) throw bad("You can't delete your own account.");
-      if (u.role === "owner" && owners() <= 1) throw bad("There must always be at least one active owner.");
-      db.prepare("DELETE FROM admins WHERE id = ?").run(id);
-      logActivity(db, admin, "user.delete", `Admin ${u.email} removed`, { entity: "admin", entityId: id });
+      if (u.role === "owner" && (await owners()) <= 1) throw bad("There must always be at least one active owner.");
+      await db.batch([["DELETE FROM sessions WHERE admin_id = ?", id], ["DELETE FROM admins WHERE id = ?", id]]);
+      await logActivity(db, admin, "user.delete", `Admin ${u.email} removed`, { entity: "admin", entityId: id });
       return sendJson(res, 200, { ok: true });
     }
   }

@@ -1,25 +1,15 @@
 /**
- * SQLite database (Node's built-in node:sqlite, no native add-ons to install).
- * Holds plots, categories, enquiries, website content, admin users, sessions and the activity log.
+ * Database: Turso (libSQL) in production, a local SQLite file in development. Same SQL either way.
+ * Holds plots, categories, enquiries, website content, admin users, sessions, rate limits and the activity log.
  */
-import { DatabaseSync } from "node:sqlite";
 import fs from "node:fs";
 import path from "node:path";
+import { connect } from "./sql.js";
 import { DEFAULT_CATEGORIES, DEFAULT_SITE } from "./defaults.js";
 
 export const STATUSES = ["available", "reserved", "sold", "hidden"];
 
-export function openDb(file, siteDir) {
-  fs.mkdirSync(path.dirname(file), { recursive: true });
-  const db = new DatabaseSync(file);
-  db.exec("PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000;");
-  migrate(db);
-  seed(db, siteDir);
-  return db;
-}
-
-function migrate(db) {
-  db.exec(`
+export const SCHEMA = `
     CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 
     CREATE TABLE IF NOT EXISTS admins (
@@ -124,66 +114,83 @@ function migrate(db) {
     CREATE INDEX IF NOT EXISTS activity_at ON activity(at);
 
     CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL, updated_at INTEGER NOT NULL);
-  `);
+
+    CREATE TABLE IF NOT EXISTS rate_limits (key TEXT PRIMARY KEY, n INTEGER NOT NULL, reset INTEGER NOT NULL);
+
+    CREATE TABLE IF NOT EXISTS places (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      name TEXT NOT NULL,
+      display_name TEXT NOT NULL DEFAULT '',
+      category TEXT NOT NULL,
+      lat REAL NOT NULL,
+      lng REAL NOT NULL,
+      enabled INTEGER NOT NULL DEFAULT 1,
+      sort INTEGER NOT NULL DEFAULT 0,
+      badge TEXT NOT NULL DEFAULT 'distance' CHECK (badge IN ('distance','time')),
+      routes TEXT,
+      created_at INTEGER NOT NULL,
+      updated_at INTEGER NOT NULL
+    );
+  `;
+
+/** Connect, create the tables if needed and load the first plots. Safe to run on every cold start. */
+export async function openDb({ url, authToken, siteDir }) {
+  if (url.startsWith("file:")) fs.mkdirSync(path.dirname(path.resolve(url.slice(5))), { recursive: true });
+  const db = connect({ url, authToken });
+  if (url.startsWith("file:")) await db.exec("PRAGMA journal_mode = WAL; PRAGMA busy_timeout = 5000;");
+  await db.exec(SCHEMA);
+  await seed(db, siteDir);
+  return db;
 }
 
-function seed(db, siteDir) {
-  const done = db.prepare("SELECT value FROM meta WHERE key = 'seeded'").get();
-  if (done) return;
+async function seed(db, siteDir) {
+  if (await db.get("SELECT value FROM meta WHERE key = 'seeded'")) return;
   const now = Date.now();
   const src = JSON.parse(fs.readFileSync(path.join(siteDir, "assets/data/plots.json"), "utf8"));
-  db.exec("BEGIN");
-  try {
-    const cat = db.prepare("INSERT INTO categories (id, name, color, base_price, blurb, sort) VALUES (?, ?, ?, ?, ?, ?)");
-    DEFAULT_CATEGORIES.forEach((c, i) => cat.run(c.id, c.name, c.color, c.base_price, c.blurb, i));
-    const blk = db.prepare("INSERT INTO blocks (id, label, sort) VALUES (?, ?, ?)");
-    src.blocks.forEach((b, i) => blk.run(b.id, b.label, i));
-    const ins = db.prepare(`INSERT INTO plots (no, also, type, block, w, d, area, facing, poly, c, created_at, updated_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`);
-    src.plots.forEach((p) => ins.run(
-      p.no, JSON.stringify(p.also || []), p.type, p.block || null, p.w ?? null, p.d ?? null, p.area ?? null,
-      JSON.stringify(p.facing || []), JSON.stringify(p.poly), JSON.stringify(p.c), now, now
-    ));
-    const meta = db.prepare("INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)");
-    meta.run("layout", JSON.stringify({ source: src.source, page: src.page, ftPerPt: src.ftPerPt, reserved: src.reserved || [] }));
-    meta.run("plotsVersion", String(now));
-    meta.run("geomVersion", String(now));
-    db.prepare("INSERT INTO settings (key, value, updated_at) VALUES ('site', ?, ?)").run(JSON.stringify(DEFAULT_SITE), now);
-    meta.run("seeded", new Date(now).toISOString());
-    db.exec("COMMIT");
-  } catch (e) {
-    db.exec("ROLLBACK");
-    throw e;
-  }
+  const list = [];
+  DEFAULT_CATEGORIES.forEach((c, i) => list.push(["INSERT OR IGNORE INTO categories (id, name, color, base_price, blurb, sort) VALUES (?, ?, ?, ?, ?, ?)", c.id, c.name, c.color, c.base_price, c.blurb, i]));
+  src.blocks.forEach((b, i) => list.push(["INSERT OR IGNORE INTO blocks (id, label, sort) VALUES (?, ?, ?)", b.id, b.label, i]));
+  src.plots.forEach((p) => list.push([
+    `INSERT OR IGNORE INTO plots (no, also, type, block, w, d, area, facing, poly, c, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    p.no, JSON.stringify(p.also || []), p.type, p.block || null, p.w ?? null, p.d ?? null, p.area ?? null,
+    JSON.stringify(p.facing || []), JSON.stringify(p.poly), JSON.stringify(p.c), now, now
+  ]));
+  const meta = "INSERT OR IGNORE INTO meta (key, value) VALUES (?, ?)";
+  list.push([meta, "layout", JSON.stringify({ source: src.source, page: src.page, ftPerPt: src.ftPerPt, reserved: src.reserved || [] })]);
+  list.push([meta, "plotsVersion", String(now)]);
+  list.push([meta, "geomVersion", String(now)]);
+  list.push(["INSERT OR IGNORE INTO settings (key, value, updated_at) VALUES ('site', ?, ?)", JSON.stringify(DEFAULT_SITE), now]);
+  list.push([meta, "seeded", new Date(now).toISOString()]);
+  await db.batch(list); // one atomic write; OR IGNORE makes a second cold start racing this one harmless
 }
 
 /* ---------- Helpers shared by the routes ---------- */
 
-export function getMeta(db, key) {
-  const r = db.prepare("SELECT value FROM meta WHERE key = ?").get(key);
+export async function getMeta(db, key) {
+  const r = await db.get("SELECT value FROM meta WHERE key = ?", key);
   return r ? r.value : null;
 }
-export function setMeta(db, key, value) {
-  db.prepare("INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)").run(key, String(value));
+export async function setMeta(db, key, value) {
+  await db.run("INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)", key, String(value));
 }
 /** Bump the version the public site watches. geometry=true when outlines or the plot list changed. */
-export function bumpPlots(db, geometry) {
+export async function bumpPlots(db, geometry) {
   const v = Date.now();
-  setMeta(db, "plotsVersion", v);
-  if (geometry) setMeta(db, "geomVersion", v);
+  await setMeta(db, "plotsVersion", v);
+  if (geometry) await setMeta(db, "geomVersion", v);
   return v;
 }
 
-export function getSite(db) {
-  const r = db.prepare("SELECT value FROM settings WHERE key = 'site'").get();
+export async function getSite(db) {
+  const r = await db.get("SELECT value FROM settings WHERE key = 'site'");
   const site = r ? JSON.parse(r.value) : {};
   // Fill in any section added after the database was created.
   for (const k of Object.keys(DEFAULT_SITE)) if (site[k] === undefined) site[k] = structuredClone(DEFAULT_SITE[k]);
   return site;
 }
 
-export function categories(db) {
-  return db.prepare("SELECT * FROM categories ORDER BY sort, id").all().map((c) => ({ ...c }));
+export async function categories(db) {
+  return db.all("SELECT * FROM categories ORDER BY sort, id");
 }
 
 /** The plot's selling price in rupees, from its pricing mode. */
@@ -222,27 +229,27 @@ export function rowToPlot(r) {
   };
 }
 
-export function allPlots(db) {
-  const cats = Object.fromEntries(categories(db).map((c) => [c.id, c]));
-  return db.prepare("SELECT * FROM plots ORDER BY no").all().map((r) => {
+export async function allPlots(db) {
+  const cats = Object.fromEntries((await categories(db)).map((c) => [c.id, c]));
+  return (await db.all("SELECT * FROM plots ORDER BY no")).map((r) => {
     const p = rowToPlot(r);
     p.price = priceOf(p, cats[p.type]);
     return p;
   });
 }
 
-export function getPlot(db, no) {
-  const r = db.prepare("SELECT * FROM plots WHERE no = ?").get(no);
+export async function getPlot(db, no) {
+  const r = await db.get("SELECT * FROM plots WHERE no = ?", no);
   if (!r) return null;
   const p = rowToPlot(r);
-  const cat = db.prepare("SELECT * FROM categories WHERE id = ?").get(p.type);
+  const cat = await db.get("SELECT * FROM categories WHERE id = ?", p.type);
   p.price = priceOf(p, cat);
   return p;
 }
 
-export function logActivity(db, admin, action, summary, opts = {}) {
-  db.prepare("INSERT INTO activity (at, admin_id, admin_email, action, entity, entity_id, summary, details) VALUES (?, ?, ?, ?, ?, ?, ?, ?)")
-    .run(Date.now(), admin ? admin.id : null, admin ? admin.email : opts.email || "system", action,
+export async function logActivity(db, admin, action, summary, opts = {}) {
+  await db.run("INSERT INTO activity (at, admin_id, admin_email, action, entity, entity_id, summary, details) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+    Date.now(), admin ? admin.id : null, admin ? admin.email : opts.email || "system", action,
       opts.entity || null, opts.entityId != null ? String(opts.entityId) : null, summary,
       opts.details ? JSON.stringify(opts.details) : null);
 }

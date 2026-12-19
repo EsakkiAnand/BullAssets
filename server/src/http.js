@@ -1,5 +1,5 @@
 /**
- * Small HTTP toolkit: JSON bodies with size limits, cookies, errors, static files, live events.
+ * Small HTTP toolkit: JSON bodies with size limits, cookies, errors, static files.
  */
 import fs from "node:fs";
 import path from "node:path";
@@ -75,7 +75,7 @@ export function clientIp(req, trustProxy) {
     const f = String(req.headers["x-forwarded-for"] || "").split(",")[0].trim();
     if (f) return f;
   }
-  return req.socket.remoteAddress || "";
+  return (req.socket && req.socket.remoteAddress) || "";
 }
 
 /* ---------- Static files ---------- */
@@ -134,25 +134,3 @@ export function notFound(res) {
   res.writeHead(404, { "Content-Type": "text/plain; charset=utf-8" });
   res.end("Not found");
 }
-
-/* ---------- Live events (Server-Sent Events) ---------- */
-
-const channels = { public: new Set(), admin: new Set() };
-export function sseConnect(req, res, channel = "public") {
-  const clients = channels[channel];
-  if (clients.size > 2000) { res.writeHead(503); return res.end(); }
-  res.writeHead(200, {
-    "Content-Type": "text/event-stream; charset=utf-8",
-    "Cache-Control": "no-store",
-    Connection: "keep-alive",
-    "X-Accel-Buffering": "no"
-  });
-  res.write("retry: 5000\n\n");
-  clients.add(res);
-  req.on("close", () => clients.delete(res));
-}
-export function broadcast(channel, event, data) {
-  const msg = `event: ${event}\ndata: ${JSON.stringify(data)}\n\n`;
-  for (const c of channels[channel]) c.write(msg);
-}
-setInterval(() => { for (const set of Object.values(channels)) for (const c of set) c.write(": ping\n\n"); }, 25000).unref();

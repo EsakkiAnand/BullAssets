@@ -11,3 +11,10 @@ server/node_modules/
 *.db-shm
 *.db-wal
 .env
+
+# Vercel build output and local settings
+public/
+.vercel/
+node_modules/
+.env*
+!.env.example

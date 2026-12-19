@@ -86,40 +86,41 @@ export function randomPassword() {
 
 const sha = (t) => crypto.createHash("sha256").update(t).digest("hex");
 
-export function createSession(db, adminId, ip, ua) {
+export async function createSession(db, adminId, ip, ua) {
   const token = crypto.randomBytes(32).toString("base64url");
   const csrf = crypto.randomBytes(24).toString("base64url");
   const now = Date.now();
-  db.prepare("INSERT INTO sessions (token_hash, admin_id, csrf, created_at, last_seen, expires_at, ip, ua) VALUES (?, ?, ?, ?, ?, ?, ?, ?)")
-    .run(sha(token), adminId, csrf, now, now, now + ABSOLUTE_MS, ip || "", String(ua || "").slice(0, 300));
+  await db.run("INSERT INTO sessions (token_hash, admin_id, csrf, created_at, last_seen, expires_at, ip, ua) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+    sha(token), adminId, csrf, now, now, now + ABSOLUTE_MS, ip || "", String(ua || "").slice(0, 300));
   return { token, csrf };
 }
 
 /** Returns { admin, session } for a valid cookie token, or null. Slides the idle timer. */
-export function readSession(db, token) {
+export async function readSession(db, token) {
   if (!token || token.length > 100) return null;
-  const s = db.prepare("SELECT * FROM sessions WHERE token_hash = ?").get(sha(token));
+  const s = await db.get("SELECT * FROM sessions WHERE token_hash = ?", sha(token));
   if (!s) return null;
   const now = Date.now();
   if (s.expires_at < now || s.last_seen + IDLE_MS < now) {
-    db.prepare("DELETE FROM sessions WHERE token_hash = ?").run(s.token_hash);
+    await db.run("DELETE FROM sessions WHERE token_hash = ?", s.token_hash);
     return null;
   }
-  const a = db.prepare("SELECT id, email, name, role, must_change, active FROM admins WHERE id = ?").get(s.admin_id);
+  const a = await db.get("SELECT id, email, name, role, must_change, active FROM admins WHERE id = ?", s.admin_id);
   if (!a || !a.active) return null;
-  if (now - s.last_seen > 60 * 1000) db.prepare("UPDATE sessions SET last_seen = ? WHERE token_hash = ?").run(now, s.token_hash);
-  return { admin: { ...a, must_change: !!a.must_change }, session: { ...s } };
+  if (now - s.last_seen > 60 * 1000) await db.run("UPDATE sessions SET last_seen = ? WHERE token_hash = ?", now, s.token_hash);
+  return { admin: { ...a, must_change: !!a.must_change }, session: s };
 }
 
-export function destroySession(db, token) {
-  if (token) db.prepare("DELETE FROM sessions WHERE token_hash = ?").run(sha(token));
+export async function destroySession(db, token) {
+  if (token) await db.run("DELETE FROM sessions WHERE token_hash = ?", sha(token));
 }
-export function destroyOtherSessions(db, adminId, keepToken) {
-  db.prepare("DELETE FROM sessions WHERE admin_id = ? AND token_hash != ?").run(adminId, keepToken ? sha(keepToken) : "");
+export async function destroyOtherSessions(db, adminId, keepToken) {
+  await db.run("DELETE FROM sessions WHERE admin_id = ? AND token_hash != ?", adminId, keepToken ? sha(keepToken) : "");
 }
-export function purgeSessions(db) {
+export async function purgeSessions(db) {
   const now = Date.now();
-  db.prepare("DELETE FROM sessions WHERE expires_at < ? OR last_seen < ?").run(now, now - IDLE_MS);
+  await db.run("DELETE FROM sessions WHERE expires_at < ? OR last_seen < ?", now, now - IDLE_MS);
+  await db.run("DELETE FROM rate_limits WHERE reset < ?", now);
 }
 
 export function checkCsrf(session, header) {
@@ -132,28 +133,30 @@ export function checkCsrf(session, header) {
 export function isLocked(row) {
   return row && row.locked_until && row.locked_until > Date.now();
 }
-export function recordFailure(db, row) {
+export async function recordFailure(db, row) {
   if (!row) return;
   const n = row.failed_logins + 1;
   const lock = n >= LOCK_AFTER ? Date.now() + LOCK_MS : null;
-  db.prepare("UPDATE admins SET failed_logins = ?, locked_until = ? WHERE id = ?").run(lock ? 0 : n, lock, row.id);
+  await db.run("UPDATE admins SET failed_logins = ?, locked_until = ? WHERE id = ?", lock ? 0 : n, lock, row.id);
 }
-export function recordSuccess(db, row) {
-  db.prepare("UPDATE admins SET failed_logins = 0, locked_until = NULL, last_login = ? WHERE id = ?").run(Date.now(), row.id);
+export async function recordSuccess(db, row) {
+  await db.run("UPDATE admins SET failed_logins = 0, locked_until = NULL, last_login = ? WHERE id = ?", Date.now(), row.id);
 }
 
-/** Simple fixed-window rate limiter kept in memory. */
-export function rateLimiter(limit, windowMs) {
-  const hits = new Map();
-  setInterval(() => {
+/**
+ * Fixed-window rate limiter kept in the database, so it holds across serverless instances.
+ *   const hit = rateLimiter("login", 20, 15 * 60 * 1000);  await hit(db, ip) -> { ok, retryAfter }
+ */
+export function rateLimiter(name, limit, windowMs) {
+  return async function hit(db, key) {
     const now = Date.now();
-    for (const [k, v] of hits) if (v.reset < now) hits.delete(k);
-  }, windowMs).unref();
-  return function hit(key) {
-    const now = Date.now();
-    let v = hits.get(key);
-    if (!v || v.reset < now) { v = { n: 0, reset: now + windowMs }; hits.set(key, v); }
-    v.n++;
-    return { ok: v.n <= limit, retryAfter: Math.ceil((v.reset - now) / 1000) };
+    const r = await db.get(
+      `INSERT INTO rate_limits (key, n, reset) VALUES (?, 1, ?)
+       ON CONFLICT(key) DO UPDATE SET
+         n = CASE WHEN reset < ? THEN 1 ELSE n + 1 END,
+         reset = CASE WHEN reset < ? THEN excluded.reset ELSE reset END
+       RETURNING n, reset`,
+      `${name}:${key}`, now + windowMs, now, now);
+    return { ok: r.n <= limit, retryAfter: Math.max(1, Math.ceil((r.reset - now) / 1000)) };
   };
 }

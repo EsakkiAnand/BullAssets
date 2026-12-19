@@ -72,17 +72,15 @@ If sending fails, the buyer sees links to WhatsApp and your phone number instead
 The site now needs its server (for the plot data, enquiries and the admin panel):
 
 ```bash
-cd server
+npm install
 npm start
 # open http://localhost:8080 and http://localhost:8080/admin
 ```
 
 ## Deploying
 
-Static hosts (Netlify, GitHub Pages, Cloudflare Pages) can no longer run the site on their own, because plots,
-prices and enquiries come from the server. Deploy the whole repository to a host that runs Node.js 22.13 or newer
-with a persistent disk (a VPS, Render, Railway, Fly.io, or cPanel with Node.js), and put HTTPS in front of it.
-See `server/README.md`.
+Deploy the whole repository to Vercel, with Turso for the database and Vercel Blob for photos.
+`vercel.json` holds the build and routing. Step-by-step setup is in `server/README.md`.
 
 After launch, submit `sitemap.xml` in Google Search Console and create a Google Business Profile for the sales office.
 

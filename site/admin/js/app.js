@@ -8,6 +8,7 @@ const ROUTES = [
   { path: "pricing", label: "Pricing", icon: "pricing", perm: "prices.write", group: "Inventory", load: () => import("./pricing.js") },
   { path: "enquiries", label: "Enquiries", icon: "enquiries", perm: "enquiries.read", group: "Sales", load: () => import("./enquiries.js") },
   { path: "website", label: "Website content", icon: "website", perm: "content.write", group: "Website", load: () => import("./content.js") },
+  { path: "places", label: "Nearby places", icon: "pin", perm: "plots.read", group: "Website", load: () => import("./places.js") },
   { path: "activity", label: "Activity log", icon: "activity", perm: "activity.read", group: "Admin", load: () => import("./activity.js") },
   { path: "users", label: "Admin users", icon: "users", perm: "users.manage", group: "Admin", load: () => import("./users.js") },
   { path: "account", label: "My account", icon: "account", perm: null, group: "Admin", hidden: true, load: () => Promise.resolve({ render: renderAccount }) }

@@ -10,9 +10,12 @@
   var $$ = function (sel, root) { return Array.prototype.slice.call((root || document).querySelectorAll(sel)); };
   var reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
   var API = C.api || {};
+  // Data URLs carry the data's version, so the server's CDN can cache them until the data changes.
+  function versioned(url, v) { return v ? url + (url.indexOf("?") < 0 ? "?" : "&") + "v=" + encodeURIComponent(v) : url; }
+  var V0 = C.versions || {};
   // Individual plots (outlines, sizes, facing, live status and price), from the server's database.
-  function loadPlotsData() {
-    return fetch(API.plots || "/api/public/plots", { cache: "no-store" })
+  function loadPlotsData(v) {
+    return fetch(versioned(API.plots || "/api/public/plots", v), { cache: "no-store" })
       .then(function (r) {
         if (!r.ok) throw new Error("plots HTTP " + r.status);
         return r.json();
@@ -23,7 +26,7 @@
         return d;
       });
   }
-  var plotsReady = loadPlotsData();
+  var plotsReady = loadPlotsData(V0.plots);
   var plotsNow = plotsReady; // the latest plot data, replaced by live updates
   plotsReady.catch(function () {});
 
@@ -48,9 +51,9 @@
 
   /* ---------- 1. Business details from config ---------- */
   function bindConfig() {
-    var waText = encodeURIComponent("Hello The Bull Assets, I'd like to know more about the plots at Nellai Emirates.");
+    var waText = encodeURIComponent("Hello " + C.brand + ", I'd like to know more about the plots at " + C.project + ".");
     $$("[data-tel]").forEach(function (a) { a.href = "tel:" + C.phone; });
-    $$("[data-mailto]").forEach(function (a) { a.href = "mailto:" + C.email + "?subject=" + encodeURIComponent("Enquiry: Nellai Emirates plots (The Bull Assets)"); });
+    $$("[data-mailto]").forEach(function (a) { a.href = "mailto:" + C.email + "?subject=" + encodeURIComponent("Enquiry: " + C.project + " plots (" + C.brand + ")"); });
     $$("[data-whatsapp]").forEach(function (a) { a.href = "https://wa.me/" + C.whatsapp + "?text=" + waText; });
     $$("[data-phone-display]").forEach(function (el) { el.textContent = C.phoneDisplay; });
     $$("[data-email]").forEach(function (el) { el.textContent = C.email; });
@@ -71,7 +74,7 @@
       onVisible(map, function () { map.src = src; }, "400px");
     }
 
-    if (!C.phone && window.console) console.warn("[The Bull Assets] Business details didn't load from the server.");
+    if (!C.phone && window.console) console.warn("[" + C.brand + "] Business details didn't load from the server.");
   }
 
   /* ---------- 1b. Website content managed in the admin panel ---------- */
@@ -165,7 +168,7 @@
       $$("[data-nav-gallery]").forEach(function (li) { li.hidden = !items.length; });
       grid.innerHTML = items.map(function (g, i) {
         return '<figure><button type="button" data-gallery-idx="' + i + '" aria-label="View photo' + (g.caption ? ": " + escapeHtml(g.caption) : "") + '">' +
-          '<img src="' + escapeHtml(g.url) + '" alt="' + escapeHtml(g.caption || "Nellai Emirates") + '" loading="lazy"></button>' +
+          '<img src="' + escapeHtml(g.url) + '" alt="' + escapeHtml(g.caption || C.project) + '" loading="lazy"></button>' +
           (g.caption ? "<figcaption>" + escapeHtml(g.caption) + "</figcaption>" : "") + "</figure>";
       }).join("");
     }
@@ -224,7 +227,7 @@
       makesOffer: plots.map(function (p) {
         return {
           "@type": "Offer",
-          name: p.name + ": Nellai Emirates",
+          name: p.name + ": " + C.project,
           price: p.price,
           priceCurrency: "INR",
           availability: "https://schema.org/InStock",
@@ -593,6 +596,7 @@
           api.setMode(satMode);
           api.setOpacity(satOpacity);
           if (window.__finder) window.__finder.syncSat(true);
+          loadNearby(api);
         })
         .catch(function (err) {
           loadingSat = null;
@@ -601,15 +605,37 @@
         });
       return loadingSat;
     }
+    // Nearby places with road routes (managed in the admin panel). Optional: the map works without it.
+    function loadNearby(api) {
+      var url = C.api && C.api.places;
+      if (!url || window.__nearby) return;
+      url = versioned(url, V0.site);
+      import(new URL("assets/js/nearby.js", document.baseURI).href)
+        .then(function (mod) {
+          window.__nearby = mod.attach({
+            sat: api,
+            box: boxSat,
+            url: url,
+            logo: new URL("assets/img/logo-mark.png", document.baseURI).href,
+            // A route needs the satellite imagery: leave "Plan only" while it's shown, and go back after.
+            onNeedSatellite: function () { if (satMode !== "plan") return null; setSatMode("both"); return "plan"; },
+            onRestoreSatellite: function (m) { setSatMode(m); }
+          });
+        })
+        .catch(function (e) { if (window.console) console.warn("[Nearby places]", e); });
+    }
     var satMode = "both", satOpacity = 0.85;
+    function setSatMode(m) {
+      satMode = m;
+      $$("[data-sat-mode]", boxSat).forEach(function (x) { var on = x.dataset.satMode === m; x.classList.toggle("is-active", on); x.setAttribute("aria-pressed", String(on)); });
+      boxSat.classList.toggle("is-plan-only", satMode === "plan");
+      boxSat.classList.toggle("is-sat-only", satMode === "sat");
+      if (apiSat) apiSat.setMode(satMode);
+    }
     boxSat.addEventListener("click", function (e) {
       var b = e.target.closest("[data-sat-mode]");
       if (b) {
-        satMode = b.dataset.satMode;
-        $$("[data-sat-mode]", boxSat).forEach(function (x) { x.classList.toggle("is-active", x === b); x.setAttribute("aria-pressed", String(x === b)); });
-        boxSat.classList.toggle("is-plan-only", satMode === "plan");
-        boxSat.classList.toggle("is-sat-only", satMode === "sat");
-        if (apiSat) apiSat.setMode(satMode);
+        setSatMode(b.dataset.satMode);
         return;
       }
       if (e.target.closest("[data-retry-sat]")) {
@@ -697,7 +723,7 @@
         else if (apiSat) {
           if (a === "in") apiSat.zoom(2);
           else if (a === "out") apiSat.zoom(0.5);
-          else if (a === "reset") apiSat.reset();
+          else if (a === "reset") { if (window.__nearby && window.__nearby.isRouting()) window.__nearby.close(); else apiSat.reset(); }
         }
         hideHint();
         return;
@@ -908,8 +934,8 @@
   function whatsappText(d) {
     var lines = [
       d.kind === "enquiry"
-        ? "Hello The Bull Assets, I have an enquiry about Plot No. " + d.plotNo + " at Nellai Emirates."
-        : d.plotNo ? "Hello The Bull Assets, I'd like to book a site visit for Plot No. " + d.plotNo + " at Nellai Emirates." : "Hello The Bull Assets, I'd like to book a site visit to Nellai Emirates.",
+        ? "Hello " + C.brand + ", I have an enquiry about Plot No. " + d.plotNo + " at " + C.project + "."
+        : d.plotNo ? "Hello " + C.brand + ", I'd like to book a site visit for Plot No. " + d.plotNo + " at " + C.project + "." : "Hello " + C.brand + ", I'd like to book a site visit to " + C.project + ".",
       "Name: " + d.name,
       "Phone: " + d.phone,
       d.email ? "E-mail: " + d.email : "",
@@ -1128,7 +1154,7 @@
       return location.origin + location.pathname + "?plot=" + no + "#master-plan";
     }
     function whatsappAsk(p) {
-      var msg = "Hello The Bull Assets, I'm interested in " + summary(p.no) + " at Nellai Emirates. Is it available? Please share the details.\n" + plotLink(p.no);
+      var msg = "Hello " + C.brand + ", I'm interested in " + summary(p.no) + " at " + C.project + ". Is it available? Please share the details.\n" + plotLink(p.no);
       return "https://wa.me/" + C.whatsapp + "?text=" + encodeURIComponent(msg);
     }
 
@@ -1327,7 +1353,7 @@
           '<div class="plot-chips">' + similar.map(function (q) {
             return '<button type="button" class="plot-chip is-available" data-plot="' + q.no + '" style="--swatch:' + t.color + '"><b>' + numsOf(q).join("/") + "</b><small>" + sqft(q.area) + " sq ft</small></button>";
           }).join("") + "</div>" +
-          '<a class="btn btn-whatsapp btn-block" href="https://wa.me/' + C.whatsapp + "?text=" + encodeURIComponent("Hello The Bull Assets, I'm looking for a plot at Nellai Emirates similar to Plot No. " + label(p) + ". Please share what's available.") + '" target="_blank" rel="noopener">Ask about similar plots</a>';
+          '<a class="btn btn-whatsapp btn-block" href="https://wa.me/' + C.whatsapp + "?text=" + encodeURIComponent("Hello " + C.brand + ", I'm looking for a plot at " + C.project + " similar to Plot No. " + label(p) + ". Please share what's available.") + '" target="_blank" rel="noopener">Ask about similar plots</a>';
       }
       panel.innerHTML =
         '<div class="panel-head">' +
@@ -1436,7 +1462,7 @@
       t = e.target.closest("[data-share]");
       if (t) {
         var url = plotLink(t.dataset.share);
-        if (navigator.share) navigator.share({ title: "Nellai Emirates by The Bull Assets: Plot No. " + t.dataset.share, url: url }).catch(function () {});
+        if (navigator.share) navigator.share({ title: C.project + " by " + C.brand + ": Plot No. " + t.dataset.share, url: url }).catch(function () {});
         else if (navigator.clipboard) navigator.clipboard.writeText(url).then(function () { t.textContent = "Link copied"; });
       }
     });
@@ -1505,9 +1531,9 @@
       var known = data.versions || {};
       var siteV = (C.versions && C.versions.site) || 0;
       var busyPlots = null;
-      function reloadPlots() {
+      function reloadPlots(v) {
         if (busyPlots) return busyPlots;
-        busyPlots = loadPlotsData()
+        busyPlots = loadPlotsData(typeof v === "number" ? v : 0)
           .then(function (d) {
             var geometry = !known.geom || !d.versions || d.versions.geom !== known.geom;
             known = d.versions || {};
@@ -1518,8 +1544,9 @@
           .then(function () { busyPlots = null; });
         return busyPlots;
       }
-      function reloadSite() {
-        return fetch(API.site || "/api/public/site", { cache: "no-store" })
+      function reloadSite(v) {
+        v = typeof v === "number" ? v : 0;
+        return fetch(versioned(API.site || "/api/public/site", v), { cache: "no-store" })
           .then(function (r) { if (!r.ok) throw new Error(r.status); return r.json(); })
           .then(function (cfg) {
             Object.assign(C, cfg);
@@ -1530,6 +1557,7 @@
             applyContent();
             refresh();
             renderPanel();
+            if (window.__nearby) window.__nearby.reload(v);
           })
           .catch(function (e) { if (window.console) console.warn("[Site content] Could not refresh:", e); });
       }
@@ -1538,13 +1566,13 @@
           .then(function (r) { return r.ok ? r.json() : null; })
           .then(function (v) {
             if (!v) return;
-            if (v.plots !== known.plots) reloadPlots();
-            if (v.site && v.site !== siteV) reloadSite();
+            if (v.plots !== known.plots) reloadPlots(v.plots);
+            if (v.site && v.site !== siteV) reloadSite(v.site);
           })
           .catch(function () {});
       }
-      if ("EventSource" in window) {
-        var es = new EventSource(API.events || "/api/public/events");
+      if (API.events && "EventSource" in window) {
+        var es = new EventSource(API.events);
         es.addEventListener("plots", reloadPlots);
         es.addEventListener("site", reloadSite);
         es.addEventListener("open", check); // catch up on anything missed while disconnected
