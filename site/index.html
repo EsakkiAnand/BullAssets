@@ -54,7 +54,7 @@
           <li data-nav-gallery hidden><a href="#gallery">Gallery</a></li>
           <li><a href="#plots">Plots &amp; Prices</a></li>
           <li><a href="#master-plan">Find a Plot</a></li>
-          <li><a href="#emi">EMI</a></li>
+          <li data-price-only><a href="#emi">EMI</a></li>
           <li><a href="#location">Location</a></li>
           <li><a href="#faq">FAQ</a></li>
         </ul>
@@ -87,7 +87,7 @@
           </div>
         </div>
         <dl class="hero-stats reveal" id="hero-stats">
-          <div><dt>Plots from</dt><dd>₹6.40 <small>Lakhs</small></dd></div>
+          <div data-price-only><dt>Plots from</dt><dd>₹6.40 <small>Lakhs</small></dd></div>
           <div><dt>Plot types</dt><dd>5</dd></div>
           <div><dt>Roads up to</dt><dd>18 <small>m wide</small></dd></div>
           <div><dt>Green parks</dt><dd>2</dd></div>
@@ -159,7 +159,7 @@
         </header>
         <div class="plot-grid" id="plot-grid"><!-- Rendered from the admin panel's categories and prices --></div>
         <div class="featured-plots" id="featured-plots" hidden></div>
-        <p class="fine-print">Prices are per plot and as listed on the current master plan. Plot sizes vary within each type. Prices, availability and registration charges are subject to change; please confirm with our sales team before booking.</p>
+        <p class="fine-print" id="plots-fine">Prices are per plot and as listed on the current master plan. Plot sizes vary within each type. Prices, availability and registration charges are subject to change; please confirm with our sales team before booking.</p>
       </div>
     </section>
 
@@ -270,7 +270,7 @@
     </section>
 
     <!-- ============ EMI ============ -->
-    <section class="section section-dark" id="emi">
+    <section class="section section-dark" id="emi" data-price-only>
       <div class="container emi">
         <div class="emi-copy reveal">
           <p class="eyebrow">EMI estimator</p>

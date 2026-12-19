@@ -4,10 +4,13 @@ import { openPlotEditor } from "./plots.js";
 
 export async function render(view) {
   let data;
+  let showPrices = true; // the website's "show prices" switch (settings section "pricing")
   view.innerHTML = loadingHtml("Loading prices…");
   async function load(force) {
     try {
-      data = await loadPlots(force);
+      const [plots, settings] = await Promise.all([loadPlots(force), api("GET", "/api/admin/settings")]);
+      data = plots;
+      showPrices = !(settings.site.pricing && settings.site.pricing.showPrices === false);
       draw();
     } catch (e) {
       view.innerHTML = errorHtml(e);
@@ -25,6 +28,13 @@ export async function render(view) {
     const overrides = data.plots.filter((p) => p.price_mode !== "category");
     view.innerHTML = `
       <div class="page-head"><div><h1>Pricing</h1><p>Set prices by category or per sq ft. Each plot's total is worked out from its area automatically, and the website updates at once.</p></div></div>
+      <section class="card"><div class="card-body switch-row">
+        <div><h2>Show prices on the website</h2>
+          <p class="muted">${showPrices
+            ? "On: visitors see the price of every plot and plot type, and the EMI estimator."
+            : "Off: the website shows “Price on request” instead of prices and hides the EMI estimator. No price is sent to visitors at all. The prices below are kept."}</p></div>
+        <label class="switch"><input type="checkbox" role="switch" data-show-prices ${showPrices ? "checked" : ""} ${can("prices.write") ? "" : "disabled"} aria-label="Show prices on the website"><span aria-hidden="true"></span></label>
+      </div></section>
       <section class="card"><div class="card-head"><div><h2>Category prices</h2><p>Apply to every plot in the category that doesn't have its own price.</p></div></div>
         <div class="card-body"><div class="table-wrap"><table class="table">
           <thead><tr><th>Category</th><th>Pricing</th><th>Plot price</th><th>Rate per sq ft</th><th class="right">Plots</th><th class="right">Price range now</th><th></th></tr></thead>
@@ -118,6 +128,23 @@ export async function render(view) {
   }
 
   async function reload() { invalidatePlots(); data = await loadPlots(true); draw(); }
+
+  view.addEventListener("change", async (e) => {
+    const sw = e.target.closest("[data-show-prices]");
+    if (!sw) return;
+    const want = sw.checked;
+    sw.disabled = true;
+    try {
+      await api("PUT", "/api/admin/settings/pricing", { showPrices: want });
+      showPrices = want;
+      toast(want ? "Prices are now shown on the website." : "Prices are now hidden on the website.");
+      draw();
+    } catch (err) {
+      sw.checked = !want;
+      sw.disabled = false;
+      toastError(err);
+    }
+  });
 
   view.addEventListener("click", async (e) => {
     const b = e.target.closest("[data-save-cat]");

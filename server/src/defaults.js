@@ -74,6 +74,8 @@ export const DEFAULT_SITE = {
   gallery: [],
   featuredPlots: [],
   emi: { interestRate: 9.5, tenureYears: 10, downPaymentPercent: 20 },
+  // Off: the website shows no prices at all ("Price on request"), and the server doesn't send them.
+  pricing: { showPrices: true },
   seo: {
     description: "Nellai Emirates by The Bull Assets: residential house sites in U-Narasinganallur, inside Tirunelveli Corporation limits. Five plot types, layout roads up to 18 m wide and two parks. Explore the master plan and book a site visit."
   }

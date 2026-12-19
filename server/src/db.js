@@ -257,12 +257,13 @@ export async function plotSummaries(db) {
 /**
  * The plot list as JSON text. "public": what the website shows (plots that aren't hidden);
  * "admin": every plot with all its fields and the number of enquiries about it.
+ * prices: false leaves the price out (null), for when the website hides prices.
  * (D1 allows 32 arguments per SQL function, hence json_object plus json_insert for the admin fields.)
  */
-export async function plotsJson(db, which) {
+export async function plotsJson(db, which, { prices = true } = {}) {
   let obj = `json_object('no', p.no, 'also', ${arr("p.also")}, 'type', p.type, 'block', p.block, 'w', p.w, 'd', p.d,
     'area', p.area, 'facing', ${arr("p.facing")}, 'c', json(p.c), 'poly', json(p.poly), 'status', p.status,
-    'price', ${PRICE_SQL}, 'images', ${arr("p.images")}, 'description', p.description, 'location', p.location)`;
+    'price', ${prices ? PRICE_SQL : "NULL"}, 'images', ${arr("p.images")}, 'description', p.description, 'location', p.location)`;
   let from = "plots p LEFT JOIN categories c ON c.id = p.type";
   let where = `WHERE p.status IN ${PUBLIC_SQL}`;
   if (which === "admin") {

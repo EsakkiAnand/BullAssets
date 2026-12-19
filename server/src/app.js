@@ -14,6 +14,7 @@ import { openDb, bumpPlots, setMeta, getSite, logActivity } from "./db.js";
 import * as auth from "./auth.js";
 import { BRAND, DEFAULT_SITE } from "./defaults.js";
 import { HttpError, sendJson, parseCookies, notFound, setNotFoundPage } from "./http.js";
+import { showPrices } from "./routes-public.js";
 import { handlePublic } from "./routes-public.js";
 import { handleAdmin } from "./routes-admin.js";
 import { platform, UPLOAD_NAME } from "./platform.js";
@@ -125,9 +126,20 @@ async function serveStatic(db, req, res, p) {
   if (p === "/" || p === "/index.html") {
     const site = await getSite(db);
     const d = escAttr(site.seo.description);
-    return sendPage(req, res, "index.html", (txt) => txt
-      .replace(/(<meta name="description" content=")[^"]*(")/, `$1${d}$2`)
-      .replace(/(<meta property="og:description" content=")[^"]*(")/, `$1${d}$2`));
+    const hidePrices = !showPrices(site);
+    return sendPage(req, res, "index.html", (txt) => {
+      txt = txt
+        .replace(/(<meta name="description" content=")[^"]*(")/, `$1${d}$2`)
+        .replace(/(<meta property="og:description" content=")[^"]*(")/, `$1${d}$2`);
+      // Prices switched off: no price anywhere in the page, even before its script runs.
+      if (hidePrices) {
+        txt = txt
+          .replace(/<html([^>]*)>/, '<html$1 class="no-prices">')
+          .replace(/<div data-price-only><dt>Plots from<\/dt>[\s\S]*?<\/div>/, "")
+          .replace(/(<p id="faq-prices">)[\s\S]*?(<\/p>)/, `$1${"Prices are shared on request: call or WhatsApp us and our team will send you the latest price for the plot you're interested in. Registration and stamp duty are paid separately as per government rates."}$2`);
+      }
+      return txt;
+    });
   }
 
   if (p.startsWith("/uploads/")) return serveUpload(req, res, p);

@@ -294,7 +294,7 @@ export async function init(opts) {
     }
     const cat = hit.cat;
     const p = priceOf[cat];
-    const price = p ? " · <b>₹" + (p.price / 100000).toFixed(p.price % 100000 ? 2 : 0) + " Lakhs</b>" : "";
+    const price = p && p.price != null ? " · <b>₹" + (p.price / 100000).toFixed(p.price % 100000 ? 2 : 0) + " Lakhs</b>" : "";
     const name = p ? p.name : cat === "park" ? "Park (open green space)" : "Owner's use";
     tooltip.innerHTML = name + price;
     tooltip.style.left = clientX - vr.left + "px";

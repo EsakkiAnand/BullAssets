@@ -39,6 +39,10 @@
     if (n == null || isNaN(n)) return "Price on request";
     return "₹" + lakhsNum(n) + " Lakhs";
   }
+  // Prices can be switched off in the admin panel (Pricing page); the server then sends none.
+  function pricesOn() { return C.showPrices !== false; }
+  // " (₹6.85 Lakhs)" after a plot type's name, or nothing when prices are hidden.
+  function priceSuffix(n, from) { return pricesOn() && n != null ? " (" + (from ? "from " : "") + lakhs(n) + ")" : ""; }
   function get(obj, path) {
     return path.split(".").reduce(function (o, k) { return o == null ? o : o[k]; }, obj);
   }
@@ -96,7 +100,7 @@
     var hs = $("#hero-stats");
     if (hs && K.hero) {
       var stats = [];
-      if (isFinite(C.minPrice)) stats.push({ label: "Plots from", value: "₹" + lakhsNum(C.minPrice), small: "Lakhs" });
+      if (pricesOn() && C.minPrice != null && isFinite(C.minPrice)) stats.push({ label: "Plots from", value: "₹" + lakhsNum(C.minPrice), small: "Lakhs" });
       if (plots.length) stats.push({ label: "Plot types", value: String(plots.length), small: "" });
       (K.hero.stats || []).forEach(function (x) { stats.push(x); });
       hs.innerHTML = stats.map(function (x) {
@@ -173,7 +177,18 @@
       }).join("");
     }
 
-    // Prices in the FAQ and the plots intro follow the live prices.
+    // Prices in the FAQ and the plots intro follow the live prices (or say they're on request).
+    document.documentElement.classList.toggle("no-prices", !pricesOn());
+    var intro = $("#plots-intro"), fine = $("#plots-fine");
+    [intro, fine].forEach(function (x) { if (x && !x.dataset.base) x.dataset.base = x.textContent; });
+    if (!pricesOn()) {
+      if ($("#faq-prices")) $("#faq-prices").textContent = "Prices are shared on request: call or WhatsApp us and our team will send you the latest price for the plot you're interested in. Registration and stamp duty are paid separately as per government rates.";
+      if (intro) intro.textContent = "Select a type to see where those plots are on the master plan. Call or WhatsApp us for the latest prices.";
+      if (fine) fine.textContent = "Plot sizes vary within each type. Availability and registration charges are subject to change; please confirm with our sales team before booking.";
+      return;
+    }
+    if (intro) intro.textContent = intro.dataset.base;
+    if (fine) fine.textContent = fine.dataset.base;
     var byPrice = plots.slice().sort(function (a, b) { return a.price - b.price; });
     var varies = plots.some(function (p) { return p.priceVaries; });
     var faq = $("#faq-prices");
@@ -184,7 +199,6 @@
         (varies ? ". Each plot's exact price is shown when you select it on the master plan." : ", per plot.") +
         " Registration and stamp duty are paid separately as per government rates.";
     }
-    var intro = $("#plots-intro");
     if (intro && varies) intro.textContent = "Prices start from the amounts below and vary with plot size. Select a type to see where those plots are, then pick a plot on the master plan for its exact price.";
   }
 
@@ -225,14 +239,14 @@
         addressCountry: "IN"
       },
       makesOffer: plots.map(function (p) {
-        return {
+        var offer = {
           "@type": "Offer",
           name: p.name + ": " + C.project,
-          price: p.price,
-          priceCurrency: "INR",
           availability: "https://schema.org/InStock",
           itemOffered: { "@type": "Product", name: p.name, description: p.blurb }
         };
+        if (p.price != null) { offer.price = p.price; offer.priceCurrency = "INR"; }
+        return offer;
       })
     };
     if (C.mapCoordinates) org.geo = { "@type": "GeoCoordinates", latitude: C.mapCoordinates.lat, longitude: C.mapCoordinates.lng };
@@ -320,7 +334,7 @@
     var grid = $("#plot-grid");
     if (grid) {
       // Show from most affordable upward.
-      var ordered = plots.slice().sort(function (a, b) { return a.price - b.price; });
+      var ordered = plots.slice().sort(function (a, b) { return (a.price || 0) - (b.price || 0); });
       grid.innerHTML = ordered.map(function (p) {
         var featured = p.id === "signature";
         return (
@@ -328,7 +342,9 @@
             (featured ? '<span class="tag">Popular</span>' : "") +
             '<div class="swatch" aria-hidden="true"></div>' +
             "<h3>" + escapeHtml(p.name) + "</h3>" +
-            '<div class="price">' + (p.priceVaries ? '<small style="display:inline;margin:0">from</small> ' : "") + lakhs(p.price) + " <small>" + (p.priceVaries ? "depending on plot size" : "per plot") + "</small></div>" +
+            (pricesOn()
+              ? '<div class="price">' + (p.priceVaries ? '<small style="display:inline;margin:0">from</small> ' : "") + lakhs(p.price) + " <small>" + (p.priceVaries ? "depending on plot size" : "per plot") + "</small></div>"
+              : '<div class="price price-request">Price on request <small>Call or WhatsApp us for the latest price</small></div>') +
             "<p>" + escapeHtml(p.blurb || "") + "</p>" +
             '<div class="card-actions">' +
               '<a class="btn ' + (featured ? "btn-gold" : "btn-primary") + '" href="#enquire" data-enquire-plot="' + p.id + '">Enquire now</a>' +
@@ -350,12 +366,12 @@
         b.dataset.filter = p.id;
         b.setAttribute("aria-pressed", String(p.id === activeType));
         b.style.setProperty("--swatch", p.color);
-        b.innerHTML = '<i aria-hidden="true"></i>' + escapeHtml(p.name.replace(" Plot", "")) + ' <span class="chip-price">' + lakhs(p.price) + "</span>";
+        b.innerHTML = '<i aria-hidden="true"></i>' + escapeHtml(p.name.replace(" Plot", "")) + (pricesOn() ? ' <span class="chip-price">' + lakhs(p.price) + "</span>" : "");
         toolbar.appendChild(b);
       });
     }
 
-    var opts = plots.map(function (p) { return '<option value="' + p.id + '">' + escapeHtml(p.name) + " (" + (p.priceVaries ? "from " : "") + lakhs(p.price) + ")</option>"; }).join("");
+    var opts = plots.map(function (p) { return '<option value="' + p.id + '">' + escapeHtml(p.name) + priceSuffix(p.price, p.priceVaries) + "</option>"; }).join("");
     var enq = $("#enquiry-plot");
     if (enq) {
       var keep = enq.value;
@@ -847,7 +863,7 @@
       }
       var cat = g.dataset.cat;
       var p = plotById(cat);
-      tooltip.innerHTML = p ? escapeHtml(p.name) + " · <b>" + lakhs(p.price) + "</b>" : "Owner's use";
+      tooltip.innerHTML = p ? escapeHtml(p.name) + (pricesOn() ? " · <b>" + lakhs(p.price) + "</b>" : "") : "Owner's use";
       tooltip.style.left = e.clientX - r.left + "px";
       tooltip.style.top = e.clientY - r.top + "px";
       tooltip.hidden = false;
@@ -887,7 +903,7 @@
     var d = C.emi || {};
     var start = plotById("signature") || plots[0];
     el.plot.value = start ? start.id : "custom";
-    el.price.value = start ? start.price : 600000;
+    el.price.value = start && start.price ? start.price : 600000;
     el.dp.value = d.downPaymentPercent != null ? d.downPaymentPercent : 20;
     el.rate.value = d.interestRate || 9.5;
     el.tenure.value = d.tenureYears || 10;
@@ -990,7 +1006,7 @@
         phone: "+91" + normalisePhone(el.phone.value),
         email: el.email ? el.email.value.trim() : "",
         plotNo: plotNo,
-        plot: finderInfo || (type ? type.name + " (" + lakhs(type.price) + ")" : "Not sure yet"),
+        plot: finderInfo || (type ? type.name + priceSuffix(type.price) : "Not sure yet"),
         visitDate: el.visitDate ? el.visitDate.value : "",
         callTime: (el.callTime && el.callTime.value) || "Any time",
         message: el.message ? el.message.value.trim() : "",
@@ -1137,7 +1153,7 @@
       var t = typeOf(p);
       return [
         "Plot No. " + label(p),
-        t ? t.name + " (" + lakhs(priceOf(p)) + ")" : "Owner's use",
+        t ? t.name + priceSuffix(priceOf(p)) : "Owner's use",
         sizeText(p) ? "approx. " + sizeText(p) : "",
         p.area ? "≈ " + sqft(p.area) + " sq ft" : "",
         p.facing && p.facing.length ? facingText(p) + " facing" : ""
@@ -1147,7 +1163,7 @@
       var p = byNo[no];
       if (!p) return "";
       var t = typeOf(p);
-      return "Plot " + label(p) + " · " + (t ? escapeHtml(t.name.replace(" Plot", "")) + " · <b>" + lakhs(priceOf(p)) + "</b>" : "Owner's use") +
+      return "Plot " + label(p) + " · " + (t ? escapeHtml(t.name.replace(" Plot", "")) + (pricesOn() ? " · <b>" + lakhs(priceOf(p)) + "</b>" : "") : "Owner's use") +
         ' · <span class="tip-status is-' + status[p.no] + '">' + STATUS_LABEL[status[p.no]] + "</span>";
     }
     function plotLink(no) {
@@ -1301,11 +1317,11 @@
         panel.innerHTML =
           '<div class="panel-empty">' +
           '<svg class="panel-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 22s7-6.2 7-12a7 7 0 0 0-14 0c0 5.8 7 12 7 12z"/><circle cx="12" cy="10" r="2.5"/></svg>' +
-          "<h3>Select a plot</h3><p>Tap any plot on the map, or search for a plot number, to see its size, facing and price.</p>" +
+          "<h3>Select a plot</h3><p>Tap any plot on the map, or search for a plot number, to see its size, facing" + (pricesOn() ? " and price" : " and availability") + ".</p>" +
           '<p class="panel-stat"><b>' + avail + "</b> of " + saleable.length + " plots available</p>" +
           '<ul class="panel-types">' + plots.map(function (t) {
             var n = saleable.filter(function (p) { return p.type === t.id && status[p.no] === "available"; }).length;
-            return '<li style="--swatch:' + t.color + '"><i></i>' + escapeHtml(t.name) + "<span>" + n + " available · " + (t.priceVaries ? "from " : "") + lakhs(t.price) + "</span></li>";
+            return '<li style="--swatch:' + t.color + '"><i></i>' + escapeHtml(t.name) + "<span>" + n + " available" + (pricesOn() ? " · " + (t.priceVaries ? "from " : "") + lakhs(t.price) : "") + "</span></li>";
           }).join("") + "</ul></div>";
         panelBox.classList.remove("has-plot");
         return;

@@ -246,13 +246,17 @@ async function validateSection(section, b, db) {
       };
     case "seo":
       return { description: t(b.description, "description", { min: 50, max: 300 }) };
+    case "pricing":
+      if (typeof b.showPrices !== "boolean") throw bad("Choose whether to show prices.", { showPrices: "Required." });
+      return { showPrices: b.showPrices };
     default:
       throw new HttpError(404, "No such section.");
   }
 }
 const SECTION_NAMES = {
   contact: "Contact information", announcement: "Announcement banner", hero: "Homepage banner", project: "Project description",
-  amenities: "Amenities", location: "Location details", gallery: "Gallery", featuredPlots: "Featured plots", emi: "EMI defaults", seo: "Search description"
+  amenities: "Amenities", location: "Location details", gallery: "Gallery", featuredPlots: "Featured plots", emi: "EMI defaults", seo: "Search description",
+  pricing: "Price display"
 };
 
 /* ---------- Dashboard ---------- */
@@ -602,8 +606,8 @@ export async function handleAdmin(ctx) {
     return sendJson(res, 200, { site: await getSite(db), icons: AMENITY_ICONS, sections: SECTION_NAMES });
   }
   if ((m = /^\/api\/admin\/settings\/([a-zA-Z]+)$/.exec(p)) && M === "PUT") {
-    need(ctx, "content.write");
     const section = m[1];
+    need(ctx, section === "pricing" ? "prices.write" : "content.write");
     if (!SECTION_NAMES[section]) throw new HttpError(404, "No such section.");
     const b = await readBody(req, 100 * 1024);
     const value = await validateSection(section, b, db);
@@ -617,7 +621,9 @@ export async function handleAdmin(ctx) {
       const keep = new Set(urls(value));
       for (const u of urls(old || (section === "hero" ? { images: [] } : []))) if (!keep.has(u)) await removeUpload(ctx, u);
     }
-    await logActivity(db, admin, "settings.update", `${SECTION_NAMES[section]} updated`, { entity: "settings", entityId: section, details: { from: old, to: value } });
+    const what = section === "pricing" ? `Prices ${value.showPrices ? "shown" : "hidden"} on the website` : `${SECTION_NAMES[section]} updated`;
+    await logActivity(db, admin, "settings.update", what, { entity: "settings", entityId: section, details: { from: old, to: value } });
+    if (section === "pricing") await ctx.plotsChanged(false); // plot data carries prices too
     await ctx.siteChanged();
     return sendJson(res, 200, { site });
   }

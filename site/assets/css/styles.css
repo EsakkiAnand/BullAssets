@@ -829,3 +829,8 @@ a.hero-announce:hover { background: rgba(255,255,255,.2); }
 .nb-card.is-compact .nb-val { display: inline-block; }
 .nb-card.is-compact .nb-txt small em { background: none; padding: 0; }
 .nb-card { max-width: 214px; }
+
+/* Prices switched off in the admin panel: price-only parts (EMI estimator) are hidden. */
+.no-prices [data-price-only] { display: none !important; }
+.plot-card .price-request { font-size: 1.05rem; }
+.plot-card .price-request small { display: block; margin-top: .2rem; }

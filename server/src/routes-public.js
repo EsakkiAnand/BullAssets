@@ -47,9 +47,14 @@ async function categoryPrices(db, plots) {
   });
 }
 
+/** Prices are shown on the website unless an admin switched them off (Pricing page). */
+export const showPrices = (site) => !site.pricing || site.pricing.showPrices !== false;
+
 export async function publicConfig(db) {
   const site = await getSite(db);
-  const cats = await categoryPrices(db, await plotSummaries(db));
+  const prices = showPrices(site);
+  let cats = await categoryPrices(db, await plotSummaries(db));
+  if (!prices) cats = cats.map((x) => ({ ...x, price: null, basePrice: null, pricing: null, rateSqft: null, priceVaries: false }));
   const c = site.contact, loc = site.location;
   const forSale = cats.filter((x) => x.available > 0);
   return {
@@ -62,7 +67,8 @@ export async function publicConfig(db) {
     mapCoordinates: loc.lat != null && loc.lng != null ? { lat: loc.lat, lng: loc.lng } : null,
     emi: site.emi,
     plots: cats,
-    minPrice: (forSale.length ? forSale : cats).reduce((m, x) => Math.min(m, x.price), Infinity),
+    showPrices: prices,
+    minPrice: prices ? (forSale.length ? forSale : cats).reduce((m, x) => Math.min(m, x.price), Infinity) : null,
     formEndpoint: "/api/public/enquiries",
     formAccessKey: "",
     soldPlots: [], bookedPlots: [], statusSheetCsv: "",
@@ -83,7 +89,8 @@ export async function publicConfig(db) {
 
 export async function publicPlots(db) {
   const layout = JSON.parse(await getMeta(db, "layout"));
-  const [plots, blocks, ver] = await Promise.all([plotsJson(db, "public"), publicBlocksJson(db), versions(db)]);
+  const prices = showPrices(await getSite(db));
+  const [plots, blocks, ver] = await Promise.all([plotsJson(db, "public", { prices }), publicBlocksJson(db), versions(db)]);
   const head = JSON.stringify({ source: layout.source, page: layout.page, ftPerPt: layout.ftPerPt, versions: ver, reserved: layout.reserved });
   return new RawJson(head.slice(0, -1) + ',"plots":' + plots + ',"blocks":' + blocks + "}");
 }
