@@ -54,7 +54,7 @@
           <li data-nav-gallery hidden><a href="#gallery">Gallery</a></li>
           <li><a href="#plots">Plots &amp; Prices</a></li>
           <li><a href="#master-plan">Find a Plot</a></li>
-          <li data-price-only><a href="#emi">EMI</a></li>
+          <li><a href="#loans">Bank loans</a></li>
           <li><a href="#location">Location</a></li>
           <li><a href="#faq">FAQ</a></li>
         </ul>
@@ -77,7 +77,7 @@
       <div class="container hero-inner">
         <div class="hero-copy reveal">
           <p class="eyebrow" data-cms="hero.eyebrow">Residential house sites · Tirunelveli</p>
-          <h1 data-cms-rich="hero.title">Your own plot in <em>Narasinganallur</em>, Tirunelveli.</h1>
+          <h1 data-cms-rich="hero.title">Your own plot in <em>Tirunelveli</em>.</h1>
           <p class="lead" data-cms="hero.lead">Nellai Emirates, by The Bull Assets, is a planned layout of house sites inside Tirunelveli Corporation limits, with wide layout roads, two parks and five plot types to suit every budget.</p>
           <div class="hero-actions">
             <a class="btn btn-gold btn-lg" href="#enquire">Book a free site visit</a>
@@ -269,49 +269,29 @@
       </div>
     </section>
 
-    <!-- ============ EMI ============ -->
-    <section class="section section-dark" id="emi" data-price-only>
-      <div class="container emi">
-        <div class="emi-copy reveal">
-          <p class="eyebrow">EMI estimator</p>
-          <h2>Plan your purchase</h2>
-          <p>Get a rough idea of your monthly instalment for a plot loan. Lenders set their own rates and terms, so treat this as an estimate.</p>
-          <ul class="ticks">
-            <li>Pick a plot type, or type your own amount</li>
-            <li>Adjust your down payment, interest rate and tenure</li>
-            <li>Ask our team for help with loan paperwork</li>
-          </ul>
+    <!-- ============ BANK LOANS ============ -->
+    <section class="section section-tint" id="loans">
+      <div class="container">
+        <header class="section-head loans-head reveal">
+          <p class="eyebrow">Bank loans</p>
+          <h2>Up to 70%&nbsp;–&nbsp;80% bank loan on your plot</h2>
+          <p>Finance up to 70%&nbsp;–&nbsp;80% of your plot's value through leading banks and housing finance companies, and pay only the balance yourself.</p>
+        </header>
+        <ul class="lender-grid reveal" aria-label="Lenders offering plot loans">
+          <li class="lender"><img src="assets/img/banks/hdfc.png" alt="HDFC Bank" title="HDFC Bank" loading="lazy" decoding="async"></li>
+          <li class="lender"><img src="assets/img/banks/icici.png" alt="ICICI Bank" title="ICICI Bank" loading="lazy" decoding="async"></li>
+          <li class="lender"><img src="assets/img/banks/axis.png" alt="Axis Bank" title="Axis Bank" loading="lazy" decoding="async"></li>
+          <li class="lender"><img src="assets/img/banks/lichfl.png" alt="LIC Housing Finance" title="LIC Housing Finance" loading="lazy" decoding="async"></li>
+          <li class="lender"><img src="assets/img/banks/tatacapital.jpg" alt="Tata Capital" title="Tata Capital" loading="lazy" decoding="async"></li>
+          <li class="lender"><img src="assets/img/banks/pnb.png" alt="Punjab National Bank" title="Punjab National Bank" loading="lazy" decoding="async"></li>
+          <li class="lender"><img src="assets/img/banks/idfcfirst.png" alt="IDFC FIRST Bank" title="IDFC FIRST Bank" loading="lazy" decoding="async"></li>
+          <li class="lender"><img src="assets/img/banks/idbi.png" alt="IDBI Bank" title="IDBI Bank" loading="lazy" decoding="async"></li>
+          <li class="lender"><img src="assets/img/banks/rbl.png" alt="RBL Bank" title="RBL Bank" loading="lazy" decoding="async"></li>
+        </ul>
+        <div class="loans-foot reveal">
+          <p>Loan amount and approval are subject to each lender's eligibility rules and documents.</p>
+          <a class="btn btn-outline" href="#enquire">Ask about a plot loan</a>
         </div>
-        <form class="emi-card reveal" id="emi-form" novalidate>
-          <label class="field">
-            <span>Plot type</span>
-            <select id="emi-plot"></select>
-          </label>
-          <label class="field">
-            <span>Plot price (₹)</span>
-            <input id="emi-price" type="number" inputmode="numeric" min="100000" step="5000">
-          </label>
-          <label class="field range">
-            <span>Down payment <output id="emi-dp-out"></output></span>
-            <input id="emi-dp" type="range" min="0" max="90" step="5">
-          </label>
-          <label class="field range">
-            <span>Interest rate <output id="emi-rate-out"></output></span>
-            <input id="emi-rate" type="range" min="6" max="16" step="0.25">
-          </label>
-          <label class="field range">
-            <span>Tenure <output id="emi-tenure-out"></output></span>
-            <input id="emi-tenure" type="range" min="1" max="20" step="1">
-          </label>
-          <div class="emi-result" aria-live="polite">
-            <div><span>Monthly EMI</span><strong id="emi-value">—</strong></div>
-            <div class="emi-split">
-              <p>Loan amount <b id="emi-loan">—</b></p>
-              <p>Total interest <b id="emi-interest">—</b></p>
-              <p>Down payment <b id="emi-down">—</b></p>
-            </div>
-          </div>
-        </form>
       </div>
     </section>
 
@@ -369,7 +349,7 @@
         <div class="faq-list">
           <details class="reveal">
             <summary>Where exactly is Nellai Emirates?</summary>
-            <p>The layout is in U-Narasinganallur, Narasinganallur Village, Tirunelveli Taluk, within Tirunelveli Corporation (Block No. 06, Ward No. 19). Use <a href="#location">Get directions</a> or call us and we'll guide you to the site.</p>
+            <p>The layout is at Ward 19, Kai Venai Street, Narasinganallur Pettai, Tirunelveli 627004, within Tirunelveli Corporation (Block No. 06). Use <a href="#location">Get directions</a> or call us and we'll guide you to the site.</p>
           </details>
           <details class="reveal">
             <summary>What do the plots cost?</summary>
