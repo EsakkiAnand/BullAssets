@@ -890,19 +890,40 @@
   function initAmenities() {
     var box = $(".amenities-box"), body = $("#amenities-list"), show = $(".amenities-show"), less = $(".amenities-less");
     if (!box || !body || !show || !less) return;
-    function set(open) {
-      box.classList.toggle("is-open", open);
-      body.classList.toggle("is-open", open);
-      show.setAttribute("aria-expanded", String(open));
-      if (open) { body.removeAttribute("inert"); less.focus({ preventScroll: true }); }
-      else {
-        body.setAttribute("inert", "");
-        show.focus({ preventScroll: true });
-        if (box.getBoundingClientRect().top < 80) box.scrollIntoView({ behavior: reduceMotion ? "auto" : "smooth", block: "start" });
-      }
+    var busy = false;
+    // Animate the list's height from one value to another, then call done.
+    function slide(from, to, done) {
+      if (reduceMotion) { done(); return; }
+      body.style.height = from + "px";
+      body.offsetHeight; // apply the start height before animating
+      body.style.height = to + "px";
+      var finished = false;
+      function end() { if (finished) return; finished = true; body.removeEventListener("transitionend", end); done(); }
+      body.addEventListener("transitionend", end);
+      setTimeout(end, 600); // in case transitionend never fires
     }
-    show.addEventListener("click", function () { set(true); });
-    less.addEventListener("click", function () { set(false); });
+    function open() {
+      if (busy) return; busy = true;
+      body.hidden = false;
+      box.classList.add("is-open");
+      show.setAttribute("aria-expanded", "true");
+      slide(0, body.scrollHeight, function () { body.style.height = ""; busy = false; });
+    }
+    function close() {
+      if (busy) return; busy = true;
+      // Bring the box's top into view first (below the fixed header), then fold the list away.
+      var headerH = ($(".site-header") || {}).offsetHeight || 0;
+      var top = box.getBoundingClientRect().top + window.pageYOffset - headerH - 16;
+      if (box.getBoundingClientRect().top < headerH) window.scrollTo({ top: top, behavior: "auto" });
+      slide(body.offsetHeight, 0, function () {
+        body.hidden = true; body.style.height = "";
+        box.classList.remove("is-open");
+        show.setAttribute("aria-expanded", "false");
+        busy = false;
+      });
+    }
+    show.addEventListener("click", open);
+    less.addEventListener("click", close);
   }
 
   /* ---------- 7. Bank loans: one swipeable row on small screens ---------- */
